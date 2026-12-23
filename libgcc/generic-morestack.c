@@ -493,6 +493,7 @@ __morestack_release_segments (struct stack_segment **pp, int free_dynamic)
   while (pss != NULL)
     {
       struct stack_segment *next;
+      void *space;
       unsigned int allocate;
 
       next = pss->next;
@@ -512,8 +513,16 @@ __morestack_release_segments (struct stack_segment **pp, int free_dynamic)
 	    }
 	}
 
+      space = pss;
       allocate = pss->size + sizeof (struct stack_segment);
-      if (munmap (pss, allocate) < 0)
+      if (use_guard_page)
+	{
+#ifdef __LIBGCC_STACK_GROWS_DOWNWARD__
+	  space = (char *) space - static_pagesize;
+#endif
+	  allocate += static_pagesize;
+	}
+      if (munmap (space, allocate) < 0)
 	{
 	  static const char msg[] = "munmap of stack space failed: errno ";
 	  __morestack_fail (msg, sizeof msg - 1, errno);
