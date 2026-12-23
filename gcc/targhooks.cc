@@ -2856,6 +2856,14 @@ default_instruction_selection (function *, gimple_stmt_iterator *)
   return false;
 }
 
+/* The default implementation of TARGET_FIBER_DEFAULT_STACK_SIZE.  */
+
+HOST_WIDE_INT
+default_fiber_default_stack_size (void)
+{
+  return (POINTER_SIZE >= 64 ? 128 : 64) * 1024;
+}
+
 /* Default implementation of TARGET_HAVE_SPECULATION_SAFE_VALUE.  */
 bool
 default_have_speculation_safe_value (bool active ATTRIBUTE_UNUSED)

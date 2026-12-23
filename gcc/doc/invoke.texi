@@ -229,7 +229,7 @@ in the following sections.
 -fcontracts-client-check=@r{[}none@r{|}pre@r{|}all@r{]}
 -fcontracts-definition-check=@r{[}on@r{|}off@r{]}
 -fcoroutines  -fdiagnostics-all-candidates
--fno-elide-constructors
+-fno-elide-constructors  -ffiber-stack-size=@var{byte-size}
 -fno-enforce-eh-specs
 -fext-numeric-literals
 -fno-gnu-keywords
@@ -3539,6 +3539,20 @@ another TU), they can avoid this overhead with the
 On targets that support symbol aliases, the default is
 @option{-fextern-tls-init}.  On targets that do not support symbol
 aliases, the default is @option{-fno-extern-tls-init}.
+
+@opindex ffiber-stack-size
+@item -ffiber-stack-size=@var{byte-size}
+Set the size of the stack that is allocated for each
+@code{std::experimental::fiber_context} constructed without a stack.  The
+size that is used is the one in effect where the constructor is called, so
+that translation units compiled with different sizes can be linked.  It is
+rounded up to a multiple of the page size.  @var{byte-size} may have a suffix
+such as @samp{KiB} or @samp{MiB} and has to be between 16 KiB and 1 GiB.  The
+default depends on the target.  It is 128 KiB for most targets with 64-bit
+pointers and 64 KiB for most targets with 32-bit pointers.
+
+With @option{-fsplit-stack} the stack grows as needed, and this option sets
+the least size of its first segment.
 
 @opindex ffold-simple-inlines
 @opindex fno-fold-simple-inlines

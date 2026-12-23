@@ -8206,6 +8206,8 @@ maintainer is familiar with.
 
 @end defmac
 
+@hook TARGET_FIBER_DEFAULT_STACK_SIZE
+
 @hook TARGET_HAVE_SPECULATION_SAFE_VALUE
 
 @hook TARGET_SPECULATION_SAFE_VALUE

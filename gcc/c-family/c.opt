@@ -2068,6 +2068,10 @@ Support dynamic initialization of thread-local variables in a different translat
 fexternal-templates
 C++ ObjC++ WarnRemoved
 
+ffiber-stack-size=
+C++ ObjC++ Joined RejectNegative Host_Wide_Int ByteSize Var(flag_fiber_stack_size) IntegerRange(16384, 1073741824)
+-ffiber-stack-size=<byte-size>	Set the size of the stack that the library allocates for a fiber.
+
 ffold-simple-inlines
 C++ ObjC++ Optimization Var(flag_fold_simple_inlines)
 Fold calls to simple inline functions.

@@ -4776,6 +4776,20 @@ otherwise return false.  The default implementation always returns true.",
  hook_bool_void_true)
 
 DEFHOOK
+(fiber_default_stack_size,
+ "This hook returns the size in bytes of the stack that the C++ library\n\
+allocates for a fiber if the program neither provides a stack nor uses\n\
+@option{-ffiber-stack-size}.  The library rounds the size up to a multiple\n\
+of the page size.  The stack has to be large enough for the functions of the\n\
+C library and for the unwinder, and the hook is only used if the target\n\
+defines the pattern @code{fiber_switch}.\n\
+\n\
+The default implementation returns 128 KiB if pointers have 64 bits and\n\
+64 KiB otherwise.",
+ HOST_WIDE_INT, (void),
+ default_fiber_default_stack_size)
+
+DEFHOOK
 (have_strub_support_for,
  "Returns true if the target supports stack scrubbing for the given function\n\
 or type, otherwise return false.  The default implementation always returns\n\

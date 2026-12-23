@@ -1680,9 +1680,18 @@ c_cpp_builtins (cpp_reader *pfile)
   if (targetm.have_speculation_safe_value (false))
     cpp_define (pfile, "__HAVE_SPECULATION_SAFE_VALUE");
 
-  /* Show support for __builtin_fiber_switch ().  */
+  /* Show support for __builtin_fiber_switch () and, to the library, the size
+     of the stack that it allocates for a fiber.  */
   if (targetm.have_fiber_switch ())
-    cpp_define (pfile, "__GCC_HAVE_FIBER_SWITCH");
+    {
+      cpp_define (pfile, "__GCC_HAVE_FIBER_SWITCH");
+      if (c_dialect_cxx ())
+	cpp_define_formatted (pfile,
+			      "__GCC_FIBER_STACK_SIZE=" HOST_WIDE_INT_PRINT_DEC,
+			      flag_fiber_stack_size
+			      ? flag_fiber_stack_size
+			      : targetm.fiber_default_stack_size ());
+    }
 
 #ifdef DWARF2_UNWIND_INFO
   if (dwarf2out_do_cfi_asm ())
