@@ -215,6 +215,8 @@ std::rethrow_exception(std::exception_ptr ep)
   _Unwind_RaiseException (&dep->unwindHeader);
 #endif
 
+  __continue_fiber_unwind (&dep->unwindHeader);
+
   // Some sort of unwinding error.  Note that terminate is a handler.
   __cxa_begin_catch (&dep->unwindHeader);
   std::terminate();

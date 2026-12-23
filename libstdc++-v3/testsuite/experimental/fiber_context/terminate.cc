@@ -177,18 +177,19 @@ unwind_throw()
   });
 }
 
-// A handler for everything inside of a handler.
+struct Throws
+{
+  ~Throws() noexcept(false) { throw 1; }
+};
+
+// Nothing catches the other exception, and its destructor throws.
 void
-unwind_stacked()
+unwind_throw_destructor()
 {
   expect_exception = true;
   unwind_fiber([](fiber_context& c) {
-    try { throw 1; }
-    catch (int)
-      {
-	try { suspend(c); }
-	catch (...) { _exit(6); }
-      }
+    try { suspend(c); }
+    catch (...) { throw Throws(); }
   });
 }
 
@@ -247,7 +248,7 @@ main()
   test("unwind_noexcept", unwind_noexcept);
   test("unwind_noexcept_handler", unwind_noexcept_handler);
   test("unwind_throw", unwind_throw);
-  test("unwind_stacked", unwind_stacked);
+  test("unwind_throw_destructor", unwind_throw_destructor);
   test("unwind_main", unwind_main);
   test("unwind_again", unwind_again);
   test("unwind_not_empty", unwind_not_empty);

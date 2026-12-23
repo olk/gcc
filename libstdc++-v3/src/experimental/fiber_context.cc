@@ -205,7 +205,7 @@ namespace
     if (_Unwind_GetIP(context) != 0)
       std::terminate();
 
-    // Each handler that rethrew the forced unwind has counted it as uncaught.
+    // The fiber that runs next expects to find no exceptions.
     __cxxabiv1::__cxa_eh_globals& current = *__cxxabiv1::__cxa_get_globals();
     if (current.caughtExceptions)
       std::terminate();
@@ -223,6 +223,7 @@ namespace
   restart(_Unwind_Reason_Code, _Unwind_Exception* exc)
   {
     auto header = __cxxabiv1::__get_exception_header_from_ue(exc);
+    header->handlerCount = 0;
     auto unwind = reinterpret_cast<char*>(header)
 		    - __builtin_offsetof(_Forced_unwind, _M_exception);
     __force_unwind(reinterpret_cast<_Forced_unwind*>(unwind));
@@ -232,15 +233,14 @@ namespace
   void
   __force_unwind(_Forced_unwind* unwind)
   {
-    // The forced unwind is not a C++ exception and has no header, but a handler
-    // that has caught it reads the header, e.g. for the type of the exception.
-    // All members are zero.
-    auto header
-      = reinterpret_cast<__cxxabiv1::__cxa_exception*>(unwind->_M_exception);
+    using namespace __cxxabiv1;
+
+    // The forced unwind is not a C++ exception, but it has the header of one.
+    // Its class tells this to the functions for handlers, which count how many
+    // of them have caught it.  All other members are zero.
+    auto header = reinterpret_cast<__cxa_exception*>(unwind->_M_exception);
     _Unwind_Exception* exc = &header->unwindHeader;
-#ifdef __ARM_EABI_UNWINDER__
-    __cxxabiv1::__GXX_INIT_FORCED_UNWIND_CLASS(exc->exception_class);
-#endif
+    __GXX_INIT_FIBER_UNWIND_CLASS(exc->exception_class);
     exc->exception_cleanup = restart;
     _Unwind_ForcedUnwind(exc, stop, unwind);
     // The stack cannot be unwound.

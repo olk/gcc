@@ -43,7 +43,8 @@ __cxa_type_match(_Unwind_Exception* ue_header,
 		 void** thrown_ptr_p)
 {
   bool forced_unwind
-    = __is_gxx_forced_unwind_class(ue_header->exception_class);
+    = __is_gxx_forced_unwind_class(ue_header->exception_class)
+      || __is_gxx_fiber_unwind_class(ue_header->exception_class);
   bool foreign_exception
     = !forced_unwind && !__is_gxx_exception_class(ue_header->exception_class);
   bool dependent_exception

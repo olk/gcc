@@ -2527,8 +2527,10 @@ g++ -std=c++20 -ffiber-stack-size=1MiB prog.cc -lstdc++exp
        ends a suspended fiber without letting it continue.  This destroys the
        objects on its stack.  Handlers for all exceptions,
        <code>catch (...)</code>, are entered, but the unwinding goes on when they
-       end.  A handler for <classname>abi::__forced_unwind</classname> must
-       rethrow what it has caught.
+       end, or when they throw an exception that nothing catches.  If another
+       handler would catch the exception, the program is terminated.  A handler
+       for <classname>abi::__forced_unwind</classname> must rethrow what it has
+       caught.
      </para>
      <para>
        If the program protects return addresses with a shadow stack, each fiber

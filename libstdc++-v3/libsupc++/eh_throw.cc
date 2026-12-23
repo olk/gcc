@@ -74,6 +74,47 @@ _GLIBCXX_NOTHROW
   return header;
 }
 
+// The program is terminated if the destructor of an exception throws before the
+// exception has been caught.
+static inline void
+delete_uncaught (_Unwind_Exception *exc) _GLIBCXX_NOTHROW
+{
+  _Unwind_DeleteException (exc);
+}
+
+// Nothing catches the exception EXC.  If a handler is active that has caught
+// the unwinding of a fiber, the exception would leave this handler.  Destroy
+// the exception then, and go on with the unwinding.
+//
+// EXC is null if there are handlers that have caught the exception before.
+// They destroy it when the unwinding leaves them.
+void
+__cxxabiv1::__continue_fiber_unwind (_Unwind_Exception *exc
+				     __attribute__((__unused__)))
+{
+#if !defined(__USING_SJLJ_EXCEPTIONS__) && !defined(_LIBUNWIND_STD_ABI)
+  __cxa_eh_globals *globals = __cxa_get_globals ();
+  __cxa_exception *header = globals->caughtExceptions;
+
+  // Look below the exceptions that have been caught in the handler.
+  while (header
+	 && __is_gxx_exception_class(header->unwindHeader.exception_class))
+    header = header->nextException;
+  if (!header
+      || !__is_gxx_fiber_unwind_class(header->unwindHeader.exception_class))
+    return;
+
+  globals->uncaughtExceptions -= 1;
+  if (exc)
+    delete_uncaught (exc);
+
+  // Tell __cxa_end_catch this is a rethrow.
+  header->handlerCount = -header->handlerCount;
+  _Unwind_Resume_or_Rethrow (&header->unwindHeader);
+  std::terminate ();
+#endif
+}
+
 extern "C" void
 __cxxabiv1::__cxa_throw (void *obj, std::type_info *tinfo,
 			 void (_GLIBCXX_CDTOR_CALLABI *dest) (void *))
@@ -93,6 +134,8 @@ __cxxabiv1::__cxa_throw (void *obj, std::type_info *tinfo,
   _Unwind_RaiseException (&header->exc.unwindHeader);
 #endif
 
+  __continue_fiber_unwind (&header->exc.unwindHeader);
+
   // Some sort of unwinding error.  Note that terminate is a handler.
   __cxa_begin_catch (&header->exc.unwindHeader);
   std::terminate ();
@@ -109,16 +152,27 @@ __cxxabiv1::__cxa_rethrow ()
   // Watch for luser rethrowing with no active exception.
   if (header)
     {
+      const bool native
+	= __is_gxx_exception_class(header->unwindHeader.exception_class);
+      const bool fiber
+	= __is_gxx_fiber_unwind_class(header->unwindHeader.exception_class);
+
       // Tell __cxa_end_catch this is a rethrow.
-      if (!__is_gxx_exception_class(header->unwindHeader.exception_class))
-	globals->caughtExceptions = 0;
-      else
+      if (native)
 	{
 	  header->handlerCount = -header->handlerCount;
 	  // Only notify probe for C++ exceptions.
 	  PROBE2 (rethrow, __get_object_from_ambiguous_exception(header),
 		  header->exceptionType);
 	}
+      else if (fiber)
+	{
+	  header->handlerCount = -header->handlerCount;
+	  // This is not an exception.
+	  globals->uncaughtExceptions -= 1;
+	}
+      else
+	globals->caughtExceptions = 0;
 
 #ifdef __USING_SJLJ_EXCEPTIONS__
       _Unwind_SjLj_Resume_or_Rethrow (&header->unwindHeader);
@@ -129,6 +183,14 @@ __cxxabiv1::__cxa_rethrow ()
       _Unwind_Resume_or_Rethrow (&header->unwindHeader);
 #endif
 #endif
+
+      if (native)
+	{
+	  // Undo the rethrow, so that its handlers destroy the exception.
+	  header->handlerCount = -header->handlerCount;
+	  __continue_fiber_unwind (0);
+	  header->handlerCount = -header->handlerCount;
+	}
 
       // Some sort of unwinding error.  Note that terminate is a handler.
       __cxa_begin_catch (&header->unwindHeader);
