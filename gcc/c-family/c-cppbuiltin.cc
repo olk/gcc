@@ -1680,6 +1680,10 @@ c_cpp_builtins (cpp_reader *pfile)
   if (targetm.have_speculation_safe_value (false))
     cpp_define (pfile, "__HAVE_SPECULATION_SAFE_VALUE");
 
+  /* Show support for __builtin_fiber_switch ().  */
+  if (targetm.have_fiber_switch ())
+    cpp_define (pfile, "__GCC_HAVE_FIBER_SWITCH");
+
 #ifdef DWARF2_UNWIND_INFO
   if (dwarf2out_do_cfi_asm ())
     cpp_define (pfile, "__GCC_HAVE_DWARF2_CFI_ASM");

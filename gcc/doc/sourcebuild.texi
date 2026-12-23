@@ -3139,6 +3139,9 @@ Target uses @code{setjmp} and @code{longjmp} for implementing exceptions.
 @item fgraphite
 Target supports Graphite optimizations.
 
+@item fiber_switch
+Target supports @code{__builtin_fiber_switch}.
+
 @item fixed_point
 Target supports fixed-point extension to C.
 

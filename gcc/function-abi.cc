@@ -165,6 +165,27 @@ caller_save_regs (const function_abi &caller_abi) const
   return result & accessible_reg_set;
 }
 
+/* Return the ABI of an insn that suspends this fiber until another fiber
+   resumes it.  The registers then have the values of the other fiber, so the
+   insn clobbers all of them.  There are two exceptions: the hard frame pointer,
+   which the insn saves, and the fixed registers that a normal call preserves.
+   The latter have the same value in all fibers of a thread, or the insn saves
+   them, too.  */
+
+const predefined_function_abi &
+fiber_switch_abi (void)
+{
+  predefined_function_abi &abi = function_abis[FIBER_SWITCH_ABI_ID];
+  if (!abi.initialized_p ())
+    {
+      HARD_REG_SET clobbers = reg_class_contents[ALL_REGS] & ~fixed_reg_set;
+      clobbers |= default_function_abi.full_and_partial_reg_clobbers ();
+      remove_from_hard_reg_set (&clobbers, Pmode, HARD_FRAME_POINTER_REGNUM);
+      abi.initialize (FIBER_SWITCH_ABI_ID, clobbers);
+    }
+  return abi;
+}
+
 /* Return the set of registers that cannot be used to hold a value of
    mode MODE across the calls in a region described by ABIS and MASK, where:
 

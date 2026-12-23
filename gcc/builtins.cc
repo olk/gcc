@@ -82,6 +82,8 @@ along with GCC; see the file COPYING3.  If not see
 #include "demangle.h"
 #include "gimple-range.h"
 #include "pointer-query.h"
+#include "regs.h"
+#include "function-abi.h"
 
 struct target_builtins default_target_builtins;
 #if SWITCHABLE_TARGET
@@ -1172,6 +1174,111 @@ validate_arglist (const_tree callexpr, ...)
       }
 
   return res;
+}
+
+/* Return true if EXP, a call to one of the __builtin_fiber_* functions, can be
+   expanded.  Report an error otherwise.  */
+
+static bool
+fiber_builtin_supported_p (tree exp)
+{
+  tree fndecl = get_callee_fndecl (exp);
+
+  if (!targetm.have_fiber_switch ())
+    error ("%qD is not supported on this target", fndecl);
+  /* The limit is that of one stack.  */
+  else if (stack_limit_rtx)
+    error ("%qD cannot be used with %<-fstack-limit-register%> or "
+	   "%<-fstack-limit-symbol%>", fndecl);
+  /* The return addresses of all fibers would share one shadow stack.  */
+  else if (flag_sanitize & SANITIZE_SHADOW_CALL_STACK)
+    error ("%qD cannot be used with %<-fsanitize=shadow-call-stack%>",
+	   fndecl);
+  else
+    return true;
+
+  return false;
+}
+
+/* Expand a call to __builtin_fiber_init, which prepares a fiber.  We're passed
+   the state of the fiber, the end of its stack and its first function.  */
+
+static void
+expand_builtin_fiber_init (tree exp)
+{
+  if (!validate_arglist (exp, POINTER_TYPE, POINTER_TYPE, POINTER_TYPE,
+			 VOID_TYPE)
+      || !fiber_builtin_supported_p (exp))
+    return;
+
+  class expand_operand ops[3];
+  for (int i = 0; i < 3; ++i)
+    create_address_operand (&ops[i], expand_normal (CALL_EXPR_ARG (exp, i)));
+  expand_insn (targetm.code_for_fiber_init, 3, ops);
+}
+
+/* Expand a call to __builtin_fiber_switch, which suspends the running fiber and
+   resumes another one.  We're passed the states of the two fibers and a value
+   for the fiber that is resumed; the result is the value that this fiber is
+   passed when it is resumed.  */
+
+static rtx
+expand_builtin_fiber_switch (tree exp, rtx target)
+{
+  if (!validate_arglist (exp, POINTER_TYPE, POINTER_TYPE, POINTER_TYPE,
+			 VOID_TYPE)
+      || !fiber_builtin_supported_p (exp))
+    return const0_rtx;
+
+  class expand_operand ops[4];
+  create_output_operand (&ops[0], target, ptr_mode);
+  create_address_operand (&ops[1], expand_normal (CALL_EXPR_ARG (exp, 0)));
+  create_address_operand (&ops[2], expand_normal (CALL_EXPR_ARG (exp, 1)));
+  create_input_operand (&ops[3], expand_normal (CALL_EXPR_ARG (exp, 2)),
+			ptr_mode);
+  rtx_insn *last = get_last_insn ();
+  expand_insn (targetm.code_for_fiber_switch, 4, ops);
+
+  /* Search backwards for the call insn that the pattern has emitted.  */
+  rtx_insn *insn;
+  for (insn = get_last_insn (); insn != last; insn = PREV_INSN (insn))
+    if (CALL_P (insn))
+      break;
+  gcc_assert (insn != last);
+  make_reg_eh_region_note_nothrow_nononlocal (insn);
+  CALL_INSN_ABI_ID (insn) = fiber_switch_abi ().id ();
+  /* Not every pass looks at the ABI of a call.  Some that decide where a
+     register has to be saved want to see an explicit clobber.  */
+  HARD_REG_SET clobbers = (fiber_switch_abi ().full_reg_clobbers ()
+			   & ~default_function_abi.full_reg_clobbers ());
+  unsigned int regno;
+  hard_reg_set_iterator hrsi;
+  EXECUTE_IF_SET_IN_HARD_REG_SET (clobbers, 0, regno, hrsi)
+    clobber_reg (&CALL_INSN_FUNCTION_USAGE (insn),
+		 gen_rtx_REG (reg_raw_mode[regno], regno));
+  return ops[0].value;
+}
+
+/* Expand a call to __builtin_fiber_jump, which ends the running fiber and
+   resumes another one.  We're passed the state of the latter and a value for
+   it.  */
+
+static void
+expand_builtin_fiber_jump (tree exp)
+{
+  if (!validate_arglist (exp, POINTER_TYPE, POINTER_TYPE, VOID_TYPE)
+      || !fiber_builtin_supported_p (exp))
+    {
+      expand_builtin_trap ();
+      return;
+    }
+
+  class expand_operand ops[2];
+  create_address_operand (&ops[0], expand_normal (CALL_EXPR_ARG (exp, 0)));
+  create_input_operand (&ops[1], expand_normal (CALL_EXPR_ARG (exp, 1)),
+			ptr_mode);
+  expand_insn (targetm.code_for_fiber_jump, 2, ops);
+  emit_barrier ();
 }
 
 /* Expand a call to __builtin_nonlocal_goto.  We're passed the target label
@@ -8456,6 +8563,17 @@ expand_builtin (tree exp, rtx target, rtx subtarget, machine_mode mode,
 	  return const0_rtx;
 	}
       break;
+
+    case BUILT_IN_FIBER_INIT:
+      expand_builtin_fiber_init (exp);
+      return const0_rtx;
+
+    case BUILT_IN_FIBER_SWITCH:
+      return expand_builtin_fiber_switch (exp, target);
+
+    case BUILT_IN_FIBER_JUMP:
+      expand_builtin_fiber_jump (exp);
+      return const0_rtx;
 
     case BUILT_IN_NONLOCAL_GOTO:
       target = expand_builtin_nonlocal_goto (exp);

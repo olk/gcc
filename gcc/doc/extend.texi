@@ -15240,6 +15240,7 @@ a function call results in a compile-time error.
 * Numeric Builtins::	Additional builtins for numeric and bit operations.
 * Stack Allocation::	Built-in alloca variants.
 * Nonlocal Gotos::      Built-ins for nonlocal gotos.
+* Fiber Switching::     Built-ins for running functions on their own stacks.
 * Constructing Calls::  Built-ins for dispatching a call to another function.
 * Return Address::      Getting the return or frame address of a function.
 * Stack Scrubbing::     Stack scrubbing internal interfaces.
@@ -16814,6 +16815,88 @@ from the same function calling @code{__builtin_setjmp} to
 initialize @var{buf}.  It can only be called from a function called
 (directly or indirectly) from the function calling @code{__builtin_setjmp}.
 @enddefbuiltin
+
+@node Fiber Switching
+@section Switching Between Fibers
+@cindex fibers
+@cindex stack switching
+
+A @dfn{fiber} is a function that runs on a stack of its own, together with
+the functions that it calls.  It can be suspended at any point, and it
+continues there when it is resumed.  GCC provides built-in functions to
+prepare a fiber and to switch from one fiber to another.  They are meant for
+the implementation of libraries; C++ programs should use the class
+@code{std::experimental::fiber_context}, which also takes care of exceptions
+and of the stacks.  The functions are available if the macro
+@code{__GCC_HAVE_FIBER_SWITCH} is defined.
+
+While a fiber does not run, its @dfn{state} holds what is needed to resume
+it.  The program provides the memory for the state, which can be on the stack
+of the fiber:
+
+@smallexample
+void *@var{state}[6];
+@end smallexample
+
+The registers that are live when a fiber is suspended are saved on its stack
+by the compiler, as for a call of a function that preserves no registers.
+The compiler only knows the registers that the options for the target make
+available.  Do not switch between fibers in a translation unit that is
+compiled for a processor without some registers, if functions in other
+translation units use these registers and expect that a call preserves them.
+Examples are the floating-point registers on 32-bit ARM and the vector
+registers on PowerPC.
+
+@defbuiltin{{void} __builtin_fiber_init (void *@var{state}, void *@var{stack_top}, void (*@var{entry}) (void *, void *))}
+This function prepares a fiber and stores its state in @var{state}.  When the
+fiber is resumed for the first time, it calls @var{entry} with @var{state} as
+first and with the value that is passed to it as second argument.
+@var{entry} must not return.
+
+The stack of the fiber ends at the address @var{stack_top}, which has to be a
+multiple of 16.  Unwinding the stack of the fiber, for example for a
+backtrace, ends at @var{entry}.
+
+For 32-bit x86 targets, @var{entry} has to be the address of a function that
+has the attribute @code{fastcall}.
+
+If a program that runs on x86-64 or AArch64 uses shadow stacks, each fiber
+needs one, too.  In this case the program has to store the address of a
+restore token on the shadow stack of the fiber in the last element of
+@var{state}, for example of the token that the @code{map_shadow_stack} system
+call of Linux creates.  The compiler generates code that switches the shadow
+stacks if the options that protect return addresses, such as
+@option{-fcf-protection} and @option{-mbranch-protection}, are in effect.
+@enddefbuiltin
+
+@defbuiltin{{void *} __builtin_fiber_switch (void *@var{from}, void *@var{to}, void *@var{value})}
+This function suspends the running fiber, stores its state in @var{from}, and
+resumes the fiber whose state is @var{to}, passing @var{value} to it.  The
+state at @var{to} is not used any more after that.  The function returns when
+another fiber resumes the one that was suspended, and its result is the value
+that this other fiber passed.
+
+A fiber can be resumed by the thread that suspended it only, because the
+compiler may keep the addresses of thread-local variables while the fiber is
+suspended.  Any thread can be the first one to resume a prepared fiber.
+
+The signal mask and the control registers of the floating-point unit, for
+example the rounding mode, belong to the thread.  They are neither saved nor
+changed.
+@enddefbuiltin
+
+@defbuiltin{{void} __builtin_fiber_jump (void *@var{to}, void *@var{value})}
+This function resumes the fiber whose state is @var{to} and passes
+@var{value} to it, as @code{__builtin_fiber_switch} does, but the running
+fiber cannot be resumed again.  The function does not return.  The fiber that
+is resumed may release the stack of the one that called the function.
+@enddefbuiltin
+
+These functions cannot be used together with
+@option{-fstack-limit-register}, @option{-fstack-limit-symbol} and
+@option{-fsanitize=shadow-call-stack}, which assume that a thread has one
+stack.  If @option{-fsplit-stack} is in effect, the program also has to
+switch the split-stack context of the fibers.
 
 @node Constructing Calls
 @section Constructing Function Calls

@@ -2030,7 +2030,9 @@ but false for a 32-bit mode.
 The value of @var{abi_id} comes from the @code{predefined_function_abi}
 structure that describes the ABI of the call; see the definition of the
 structure for more details.  If (as is usual) the target uses the same ABI
-for all functions in a translation unit, @var{abi_id} is always 0.
+for all functions in a translation unit, @var{abi_id} is 0 for all function
+calls.  For a switch between fibers it is @code{FIBER_SWITCH_ABI_ID}, for all
+targets.
 
 The default implementation returns false, which is correct
 for targets that don't have partly call-clobbered registers.
