@@ -74,6 +74,9 @@ static struct
   int commoned;
 } sink_stats;
 
+/* True if the function has a GIMPLE_RESX that leaves it.  */
+static bool has_external_resx;
+
 
 /* Given a PHI, and one of its arguments (DEF), find the edge for
    that argument and return it.  If the argument occurs twice in the PHI node,
@@ -202,6 +205,67 @@ do_not_sink (gimple *stmt, basic_block early_bb, basic_block best_bb)
       && dominated_by_p (CDI_DOMINATORS, best_bb->loop_father->latch, early_bb)
       && !dominated_by_p (CDI_DOMINATORS, best_bb->loop_father->latch, best_bb))
     return true;
+
+  return false;
+}
+
+/* Return true if BB ends in a GIMPLE_RESX that leaves the function.  */
+
+static bool
+ends_in_external_resx_p (basic_block bb)
+{
+  gresx *resx = safe_dyn_cast <gresx *> (*gsi_last_bb (bb));
+  return resx && stmt_can_throw_external (cfun, resx);
+}
+
+/* Return true if BB defines the virtual operand.  */
+
+static bool
+defines_virtual_operand_p (basic_block bb)
+{
+  if (get_virtual_phi (bb))
+    return true;
+  for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+       gsi_next (&gsi))
+    if (gimple_vdef (gsi_stmt (gsi)))
+      return true;
+  return false;
+}
+
+/* Return true if sinking the store STMT to TOBB would lose it on a path that
+   leaves the function by resuming the unwinding.  Like a GIMPLE_RETURN, such a
+   GIMPLE_RESX makes global memory visible to the callers of the function, but
+   it has no virtual use (PR85803): the immediate uses of the virtual definition
+   of STMT do not tell that the store is live there.  */
+
+static bool
+sinking_loses_store_at_resx_p (gimple *stmt, basic_block tobb)
+{
+  if (!has_external_resx
+      || !ref_may_alias_global_p (gimple_get_lhs (stmt), false))
+    return false;
+
+  /* Follow the virtual definition of STMT through the blocks that TOBB does
+     not cover.  A block that has a virtual definition of its own ends the walk:
+     it is an immediate use of STMT, and the caller deals with those.  */
+  auto_bitmap visited;
+  auto_vec<basic_block, 16> worklist;
+  bitmap_set_bit (visited, tobb->index);
+  worklist.quick_push (gimple_bb (stmt));
+  do
+    {
+      edge_iterator ei;
+      edge e;
+      FOR_EACH_EDGE (e, ei, worklist.pop ()->succs)
+	if (bitmap_set_bit (visited, e->dest->index)
+	    && !defines_virtual_operand_p (e->dest))
+	  {
+	    if (ends_in_external_resx_p (e->dest))
+	      return true;
+	    worklist.safe_push (e->dest);
+	  }
+    }
+  while (!worklist.is_empty ());
 
   return false;
 }
@@ -487,7 +551,8 @@ statement_sink_location (gimple *stmt, basic_block frombb,
 	 merge points to paths not dominated by the sink location.  */
       if (gimple_vdef (stmt)
 	  && (!single_succ_p (sinkbb)
-	      || single_succ (sinkbb)->index != EXIT_BLOCK))
+	      || single_succ (sinkbb)->index != EXIT_BLOCK
+	      || sinking_loses_store_at_resx_p (stmt, sinkbb)))
 	return false;
 
       *togsi = gsi_after_labels (sinkbb);
@@ -511,7 +576,9 @@ statement_sink_location (gimple *stmt, basic_block frombb,
 	  && !dominated_by_p (CDI_POST_DOMINATORS, bestbb, sinkbb))
       /* Likewise avoid placing VDEFs into an irreducible region.  */
       || (gimple_vdef (stmt)
-	  && (bestbb->flags & BB_IRREDUCIBLE_LOOP)))
+	  && (bestbb->flags & BB_IRREDUCIBLE_LOOP))
+      || (gimple_vdef (stmt)
+	  && sinking_loses_store_at_resx_p (stmt, bestbb)))
     return false;
 
   *togsi = gsi_after_labels (bestbb);
@@ -588,6 +655,11 @@ sink_common_stores_to_bb (basic_block bb)
 					  gimple_assign_lhs (def), 0)
 		       || (gimple_clobber_p (first_store)
 			   != gimple_clobber_p (def)))
+		{
+		  first_store = NULL;
+		  break;
+		}
+	      if (sinking_loses_store_at_resx_p (def, bb))
 		{
 		  first_store = NULL;
 		  break;
@@ -879,6 +951,15 @@ pass_sink_code::execute (function *fun)
   memset (&sink_stats, 0, sizeof (sink_stats));
   calculate_dominance_info (CDI_DOMINATORS);
   calculate_dominance_info (CDI_POST_DOMINATORS);
+
+  has_external_resx = false;
+  basic_block bb;
+  FOR_EACH_BB_FN (bb, fun)
+    if (ends_in_external_resx_p (bb))
+      {
+	has_external_resx = true;
+	break;
+      }
 
   virtual_operand_live vop_live;
 
