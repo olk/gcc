@@ -30,6 +30,8 @@
 (define_constants
   [(R0_REGNUM         0)	; First CORE register
    (R1_REGNUM	      1)	; Second CORE register
+   (R2_REGNUM	      2)	; Third CORE register
+   (R3_REGNUM	      3)	; Fourth CORE register
    (R4_REGNUM	      4)	; Fifth CORE register
    (FDPIC_REGNUM      9)	; FDPIC register
    (IP_REGNUM	     12)	; Scratch register
@@ -13141,6 +13143,89 @@
   "bti"
   [(set_attr "conds" "unconditional")
    (set_attr "type" "nop")])
+
+;; Switching between fibers.  The state of a fiber that does not run consists
+;; of its stack pointer, r7, the address at which it continues, and r11.  The
+;; frame pointer is r7 or r11, depending on the instruction set of the function.
+;; A fiber that is resumed finds the address of its state in r0 and the value
+;; that is passed to it in r1, so that a switch can also enter a function.
+
+(define_expand "fiber_init"
+  [(match_operand:SI 0 "s_register_operand")
+   (match_operand:SI 1 "s_register_operand")
+   (match_operand:SI 2 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  rtx zero = force_reg (SImode, const0_rtx);
+  emit_move_insn (fiber_state_word (operands[0], 0), operands[1]);
+  emit_move_insn (fiber_state_word (operands[0], 1), zero);
+  emit_move_insn (fiber_state_word (operands[0], 2),
+		  force_reg (SImode, operands[2]));
+  emit_move_insn (fiber_state_word (operands[0], 3), zero);
+  DONE;
+})
+
+(define_expand "fiber_switch"
+  [(match_operand:SI 0 "s_register_operand")
+   (match_operand:SI 1 "s_register_operand")
+   (match_operand:SI 2 "s_register_operand")
+   (match_operand:SI 3 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  rtx value = gen_rtx_REG (SImode, R1_REGNUM);
+  load_fiber_registers (gen_rtx_REG (SImode, R0_REGNUM), operands[2],
+			value, operands[3]);
+  emit_move_insn (gen_rtx_REG (SImode, R2_REGNUM), operands[1]);
+  emit_call_insn (gen_arm_fiber_switch ());
+  emit_move_insn (operands[0], value);
+  DONE;
+})
+
+;; A call to the fiber with the state at r0, with the state of this fiber at
+;; r2.
+(define_insn "arm_fiber_switch"
+  [(set (reg:SI R1_REGNUM)
+	(call (mem:SI (reg:SI R0_REGNUM)) (const_int 0)))
+   (use (reg:SI R1_REGNUM))
+   (use (reg:SI R2_REGNUM))
+   (clobber (reg:SI LR_REGNUM))]
+  "TARGET_FIBER_SWITCH"
+  {
+    return arm_output_fiber_switch ();
+  }
+  [(set_attr "conds" "clob")
+   (set_attr "type" "multiple")
+   (set_attr "length" "56")]
+)
+
+(define_expand "fiber_jump"
+  [(match_operand:SI 0 "s_register_operand")
+   (match_operand:SI 1 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  /* The other fiber may read what this function stored.  */
+  emit_insn (gen_blockage ());
+  load_fiber_registers (gen_rtx_REG (SImode, R0_REGNUM), operands[0],
+			gen_rtx_REG (SImode, R1_REGNUM), operands[1]);
+  emit_jump_insn (gen_arm_fiber_jump ());
+  DONE;
+})
+
+(define_insn "arm_fiber_jump"
+  [(set (pc)
+	(unspec_volatile:SI [(reg:SI R0_REGNUM) (reg:SI R1_REGNUM)]
+			    VUNSPEC_FIBER_JUMP))
+   (clobber (reg:SI R3_REGNUM))
+   (clobber (reg:SI IP_REGNUM))
+   (clobber (reg:SI LR_REGNUM))]
+  "TARGET_FIBER_SWITCH"
+  {
+    return arm_output_fiber_jump ();
+  }
+  [(set_attr "conds" "clob")
+   (set_attr "type" "multiple")
+   (set_attr "length" "28")]
+)
 
 ;; Vector bits common to Neon and MVE
 (include "vec-common.md")
