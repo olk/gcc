@@ -41,9 +41,10 @@
 #define NEWSTACKSIZE_SAVE	-MORESTACK_FRAMESIZE+PARAMS+88
 
 # Excess space needed to call ld.so resolver for lazy plt
-# resolution.  Go uses sigaltstack so this doesn't need to
-# also cover signal frame size.
-#define BACKOFF 4096
+# resolution, and for _Unwind_Resume, which continues on the old
+# stack when an exception has left the new one.  Go uses sigaltstack
+# so this doesn't need to also cover signal frame size.
+#define BACKOFF 7168
 # Large excess allocated when calling non-split-stack code.
 #define NON_SPLIT_STACK 0x100000
 
