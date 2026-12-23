@@ -103,6 +103,8 @@
 (define_c_enum "unspecv" [
   UNSPECV_BLOCKAGE
 
+  UNSPECV_FIBER_JUMP
+
   UNSPECV_SPECULATION_BARRIER
 
   UNSPECV_PROBE_STACK_RANGE
@@ -7046,6 +7048,88 @@
   ""
   "call\t%a1, %2%#"
   [(set_attr "type" "call")])
+
+;; Switching between fibers.  The state of a fiber that does not run consists
+;; of its stack pointer, its frame pointer, the address at which it continues
+;; and %i7, the return address of the function that it is in.  A fiber that is
+;; resumed finds the address of its state in %o0 and the value that is passed to
+;; it in %o1, so that a switch can also enter a function.  The register windows
+;; of the functions that called the switch are written to the stack.
+
+(define_expand "fiber_init"
+  [(match_operand:DI 0 "register_operand")
+   (match_operand:DI 1 "register_operand")
+   (match_operand:DI 2 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  /* The frame of the caller of the function has room for a register window and
+     six arguments.  */
+  HOST_WIDE_INT size = STACK_POINTER_OFFSET + 6 * UNITS_PER_WORD;
+  rtx sp = expand_simple_binop (DImode, PLUS, operands[1], GEN_INT (-size),
+				NULL_RTX, 1, OPTAB_DIRECT);
+  emit_move_insn (fiber_state_word (operands[0], 0), sp);
+  emit_move_insn (fiber_state_word (operands[0], 1), const0_rtx);
+  emit_move_insn (fiber_state_word (operands[0], 2),
+		  force_reg (DImode, operands[2]));
+  emit_move_insn (fiber_state_word (operands[0], 3), const0_rtx);
+  DONE;
+})
+
+(define_expand "fiber_switch"
+  [(match_operand:DI 0 "register_operand")
+   (match_operand:DI 1 "register_operand")
+   (match_operand:DI 2 "register_operand")
+   (match_operand:DI 3 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  rtx value = gen_rtx_REG (Pmode, 9);
+  load_fiber_registers (gen_rtx_REG (Pmode, 8), operands[2], value,
+			operands[3]);
+  emit_move_insn (gen_rtx_REG (Pmode, 10), operands[1]);
+  emit_call_insn (gen_sparc_fiber_switch ());
+  emit_move_insn (operands[0], value);
+  DONE;
+})
+
+;; A call to the fiber with the state at the address in the first of these
+;; registers, with the state of this fiber at the address in the last.
+(define_insn "sparc_fiber_switch"
+  [(set (reg:DI 9)
+	(call (mem:SI (reg:DI 8)) (const_int 0)))
+   (use (reg:DI 9))
+   (use (reg:DI 10))
+   (clobber (reg:DI 15))]
+  "TARGET_FIBER_SWITCH"
+{
+  return sparc_output_fiber_switch ();
+}
+  [(set_attr "type" "multi")
+   (set_attr "length" "13")])
+
+(define_expand "fiber_jump"
+  [(match_operand:DI 0 "register_operand")
+   (match_operand:DI 1 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  /* The other fiber may read what this function stored.  */
+  emit_insn (gen_blockage ());
+  load_fiber_registers (gen_rtx_REG (Pmode, 8), operands[0],
+			gen_rtx_REG (Pmode, 9), operands[1]);
+  emit_jump_insn (gen_sparc_fiber_jump ());
+  DONE;
+})
+
+(define_insn "sparc_fiber_jump"
+  [(set (pc)
+	(unspec_volatile:DI [(reg:DI 8) (reg:DI 9)] UNSPECV_FIBER_JUMP))
+   (clobber (reg:DI 1))
+   (clobber (reg:DI 15))]
+  "TARGET_FIBER_SWITCH"
+{
+  return sparc_output_fiber_jump ();
+}
+  [(set_attr "type" "multi")
+   (set_attr "length" "7")])
 
 (define_expand "untyped_call"
   [(parallel [(call (match_operand 0 "" "")

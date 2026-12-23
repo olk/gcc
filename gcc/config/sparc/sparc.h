@@ -724,6 +724,11 @@ along with GCC; see the file COPYING3.  If not see
 /* The stack bias (amount by which the hardware register is offset by).  */
 #define SPARC_STACK_BIAS ((TARGET_ARCH64 && TARGET_STACK_BIAS) ? 2047 : 0)
 
+/* Whether the target supports __builtin_fiber_switch.  A switch writes the
+   register window of the caller to the stack, at the address in %fp.  Flat
+   functions use %fp for other values.  */
+#define TARGET_FIBER_SWITCH (TARGET_ARCH64 && !TARGET_FLAT)
+
 /* Actual top-of-stack address is 92/176 greater than the contents of the
    stack pointer register for !v9/v9.  That is:
    - !v9: 64 bytes for the in and local registers, 4 bytes for structure return

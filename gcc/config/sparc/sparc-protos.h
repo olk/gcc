@@ -79,6 +79,8 @@ extern const char *output_v8plus_shift (rtx_insn *, rtx *, const char *);
 extern const char *output_v8plus_mult (rtx_insn *, rtx *, const char *);
 extern const char *output_v9branch (rtx, rtx, int, int, int, int, rtx_insn *);
 extern const char *output_probe_stack_range (rtx, rtx);
+extern const char *sparc_output_fiber_switch (void);
+extern const char *sparc_output_fiber_jump (void);
 extern const char *output_cbcond (rtx, rtx, rtx_insn *);
 extern bool emit_scc_insn (rtx []);
 extern void emit_conditional_branch_insn (rtx []);
