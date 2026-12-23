@@ -5993,6 +5993,77 @@ riscv_output_return ()
   return "ret";
 }
 
+/* Report an error for a switch between fibers if this function pushes return
+   addresses on a shadow stack, which the switch does not change.  */
+
+void
+riscv_reject_fiber (void)
+{
+  if (is_zicfiss_p ())
+    error ("a function that switches between fibers cannot be compiled with "
+	   "%<-fcf-protection=return%>");
+}
+
+/* Output the code that resumes the fiber with the state at a0.  */
+
+static void
+riscv_output_fiber_resume (void)
+{
+  const char *load = TARGET_64BIT ? "ld\t%0,%1(a0)" : "lw\t%0,%1(a0)";
+  rtx xops[2];
+
+  /* A jump through t2 needs no landing pad.  */
+  xops[0] = gen_rtx_REG (word_mode, T2_REGNUM);
+  xops[1] = GEN_INT (2 * UNITS_PER_WORD);
+  output_asm_insn (load, xops);
+  xops[0] = hard_frame_pointer_rtx;
+  xops[1] = GEN_INT (UNITS_PER_WORD);
+  output_asm_insn (load, xops);
+  xops[0] = stack_pointer_rtx;
+  xops[1] = const0_rtx;
+  output_asm_insn (load, xops);
+  /* A fiber that starts has no caller, which ends the unwinding.  */
+  output_asm_insn ("li\tra,0", nullptr);
+  output_asm_insn ("jr\tt2", nullptr);
+}
+
+/* Output an insn of the pattern riscv_fiber_switch<mode>.  */
+
+const char *
+riscv_output_fiber_switch (void)
+{
+  /* The address at which this fiber continues.  Passes may duplicate the insn,
+     so the label is created here.  */
+  rtx_code_label *label = gen_label_rtx ();
+  const char *store = TARGET_64BIT ? "sd\t%0,%1(a2)" : "sw\t%0,%1(a2)";
+  rtx xops[2];
+
+  xops[0] = gen_rtx_REG (word_mode, T0_REGNUM);
+  xops[1] = label;
+  output_asm_insn ("lla\t%0,%l1", xops);
+  xops[1] = GEN_INT (2 * UNITS_PER_WORD);
+  output_asm_insn (store, xops);
+  xops[0] = stack_pointer_rtx;
+  xops[1] = const0_rtx;
+  output_asm_insn (store, xops);
+  xops[0] = hard_frame_pointer_rtx;
+  xops[1] = GEN_INT (UNITS_PER_WORD);
+  output_asm_insn (store, xops);
+  riscv_output_fiber_resume ();
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (label));
+  return "";
+}
+
+/* Output an insn of the pattern riscv_fiber_jump<mode>.  */
+
+const char *
+riscv_output_fiber_jump (void)
+{
+  riscv_output_fiber_resume ();
+  return "";
+}
+
 
 /* Return true if CMP1 is a suitable second operand for integer ordering
    test CODE.  See also the *sCC patterns in riscv.md.  */
