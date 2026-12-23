@@ -138,6 +138,78 @@ __cxxabiv1::__cxa_end_catch ()
   header->handlerCount = count;
 }
 
+#ifdef __ARM_EABI_UNWINDER__
+extern "C" _Unwind_Exception *__gnu_end_cleanup ();
+#endif
+
+namespace
+{
+  // Whether this is a forced unwind, which nothing can stop.
+  inline bool
+  is_forced_unwind (_Unwind_Exception *exc)
+  {
+#ifdef __ARM_EABI_UNWINDER__
+    return exc->unwinder_cache.reserved1 != 0;
+#elif defined(__SEH__) && !defined(__USING_SJLJ_EXCEPTIONS__)
+    return exc->private_[0] != 0;
+#else
+    return exc->private_1 != 0;
+#endif
+  }
+
+  // Destroy an exception that is propagating.
+  void
+  destroy_propagating (_Unwind_Exception *exc) _GLIBCXX_NOTHROW
+  {
+    __cxa_eh_globals *globals = __cxa_get_globals_fast ();
+#ifdef __ARM_EABI_UNWINDER__
+    // The unwinder has put it on this stack if it has entered a cleanup, but
+    // not if it has entered another handler of the same function.
+    if (globals->propagatingExceptions == __get_exception_header_from_ue (exc))
+      __gnu_end_cleanup ();
+#endif
+    if (__is_gxx_exception_class(exc->exception_class))
+      globals->uncaughtExceptions -= 1;
+    _Unwind_DeleteException (exc);
+  }
+
+  // The destructor of the exception that the handler has caught must not throw
+  // while another exception is propagating.
+  void
+  end_catch_nothrow () _GLIBCXX_NOTHROW
+  { __cxa_end_catch (); }
+}
+
+extern "C" void
+__cxxabiv1::__gxx_end_catch_unwind (void *exc_obj_in)
+{
+  _Unwind_Exception *exc = reinterpret_cast <_Unwind_Exception *>(exc_obj_in);
+  __cxa_exception *header = __cxa_get_globals_fast ()->caughtExceptions;
+
+  // Go on with the unwinding of a fiber if the exception leaves the outermost
+  // of the handlers that have caught it.  If the exception leaves another one,
+  // it can still be caught inside of the outermost one.  It is an error if the
+  // fiber is unwound once more by another fiber.  The class comes first,
+  // because a foreign exception has no header.
+  if (header
+      && __is_gxx_fiber_unwind_class(header->unwindHeader.exception_class)
+      && header->handlerCount == 1
+      && !__is_gxx_fiber_unwind_class(exc->exception_class))
+    {
+      if (!is_forced_unwind (exc))
+	{
+	  destroy_propagating (exc);
+	  // This does not return.
+	  __cxa_end_catch ();
+	}
+
+      // The thread is cancelled, which ends all of its fibers.
+      header->handlerCount = -1;
+    }
+
+  end_catch_nothrow ();
+}
+
 
 bool
 std::uncaught_exception() throw()

@@ -227,6 +227,7 @@ enum cp_tree_index
     CPTI_GET_EXCEPTION_PTR_FN,
     CPTI_BEGIN_CATCH_FN,
     CPTI_END_CATCH_FN,
+    CPTI_END_CATCH_UNWIND_FN,
     CPTI_ALLOCATE_EXCEPTION_FN,
     CPTI_FREE_EXCEPTION_FN,
     CPTI_THROW_FN,
@@ -369,6 +370,7 @@ extern GTY(()) tree cp_global_trees[CPTI_MAX];
 #define get_exception_ptr_fn		cp_global_trees[CPTI_GET_EXCEPTION_PTR_FN]
 #define begin_catch_fn			cp_global_trees[CPTI_BEGIN_CATCH_FN]
 #define end_catch_fn			cp_global_trees[CPTI_END_CATCH_FN]
+#define end_catch_unwind_fn		cp_global_trees[CPTI_END_CATCH_UNWIND_FN]
 #define allocate_exception_fn		cp_global_trees[CPTI_ALLOCATE_EXCEPTION_FN]
 #define free_exception_fn		cp_global_trees[CPTI_FREE_EXCEPTION_FN]
 #define throw_fn			cp_global_trees[CPTI_THROW_FN]

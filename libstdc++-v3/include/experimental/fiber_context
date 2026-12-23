@@ -895,7 +895,9 @@ namespace experimental::inline concurrency_v2
    *
    * The program is terminated if the fiber is the first one of a thread, if
    * an exception leaves a handler `catch (...)` and another handler would catch
-   * it, or if a function that is noexcept would be left.
+   * it, or if a function that is noexcept would be left.  If the handler
+   * `catch (...)` is compiled with `-ffiber-protect-unwind`, the exception is
+   * destroyed instead, and the unwinding goes on.
    *
    * @param __f A fiber that this thread can resume.
    */

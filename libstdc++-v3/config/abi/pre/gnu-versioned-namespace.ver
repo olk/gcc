@@ -198,6 +198,7 @@ CXXABI_2.0 {
     __cxa_vec_new2;
     __cxa_vec_new3;
     __cxa_vec_new;
+    __gxx_end_catch_unwind;
     __gxx_personality_v0;
     __gxx_personality_sj0;
     __dynamic_cast;

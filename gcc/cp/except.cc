@@ -280,12 +280,43 @@ do_end_catch (tree type)
   return cleanup;
 }
 
+/* Build up a call to __gxx_end_catch_unwind.  It is used instead of
+   __cxa_end_catch if an exception leaves a handler for everything.  */
+
+static tree
+do_end_catch_unwind (void)
+{
+  if (!end_catch_unwind_fn)
+    /* Declare void __gxx_end_catch_unwind (void *).
+       This does not return if the unwinding of a fiber goes on.  */
+    end_catch_unwind_fn
+      = declare_library_fn ("__gxx_end_catch_unwind", void_type_node,
+			    ptr_type_node, 0, 0);
+
+  return cp_build_function_call_nary (end_catch_unwind_fn,
+				      tf_warning_or_error,
+				      build_exc_ptr (), NULL_TREE);
+}
+
 /* This routine creates the cleanup for the current exception.  */
 
 static void
 push_eh_cleanup (tree type)
 {
-  finish_decl_cleanup (NULL_TREE, do_end_catch (type));
+  tree cleanup = do_end_catch (type);
+
+  /* An exception that leaves a cleanup terminates the program, but the
+     unwinding of a fiber has to go on from here.  This is possible because an
+     EH_ELSE_EXPR is not protected.  There is no version of the function for
+     transactions.  */
+  if (flag_fiber_protect_unwind
+      && !flag_tm
+      && type == NULL_TREE
+      && cleanup != error_mark_node)
+    cleanup = build2 (EH_ELSE_EXPR, void_type_node, cleanup,
+		      do_end_catch_unwind ());
+
+  finish_decl_cleanup (NULL_TREE, cleanup);
 }
 
 /* Wrap EXPR in a MUST_NOT_THROW_EXPR expressing that EXPR must

@@ -3013,13 +3013,16 @@ CXXABI_1.3.17 {
 } CXXABI_1.3.15;
 #endif
 
-#if defined(__powerpc64__) && defined(__LITTLE_ENDIAN__)
+# GCC 17.1.0
 CXXABI_1.3.18 {
+    __gxx_end_catch_unwind;
+
+#if defined(__powerpc64__) && defined(__LITTLE_ENDIAN__)
     _ZTIDF16[_b];
     _ZTIPDF16[_b];
     _ZTIPKDF16[_b];
-} CXXABI_1.3.17;
 #endif
+} CXXABI_1.3.17;
 
 # Symbols in the support library (libsupc++) supporting transactional memory.
 CXXABI_TM_1 {

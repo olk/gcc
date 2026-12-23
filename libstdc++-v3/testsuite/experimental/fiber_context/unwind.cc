@@ -24,6 +24,7 @@
 // The extension unwind ends a fiber that is suspended.
 
 #include <experimental/fiber_context>
+#include <coroutine>
 #include <cxxabi.h>
 #include <exception>
 #include <stdexcept>
@@ -454,6 +455,122 @@ test_not_caught()
   }, "~s~l~x");
 }
 
+#ifdef PROTECT_UNWIND
+// The compiler puts a handler for everything around the body of a coroutine.
+struct Task
+{
+  struct promise_type
+  {
+    std::string& s;
+    promise_type(fiber_context&, std::string& s) : s(s) { }
+    Task get_return_object() { return {}; }
+    std::suspend_never initial_suspend() noexcept { return {}; }
+    std::suspend_never final_suspend() noexcept { return {}; }
+    void return_void() { }
+    void unhandled_exception() { s += "unhandled"; throw Tracked(&s, 'x'); }
+  };
+};
+
+Task
+coroutine(fiber_context& c, std::string& s)
+{
+  Log l{s, 'l'};
+  suspend(c, s);
+  co_return;
+}
+
+// Another handler would catch the exception that is thrown.  Without
+// -ffiber-protect-unwind this terminates the program, see terminate.cc.
+void
+test_protected()
+{
+  test_function([](fiber_context& c, std::string& s) {
+    try
+      {
+	Log m{s, 'm'};
+	try { suspend(c, s); }
+	catch (...)
+	  {
+	    Log l{s, 'l'};
+	    throw Tracked(&s, 'x');
+	  }
+      }
+    catch (const Tracked&) { s += "caught"; }
+    s += "behind";
+  }, "~s~l~x~m");
+
+  // The second handler catches the unwinding, not the exception.
+  test_function([](fiber_context& c, std::string& s) {
+    try
+      {
+	try { suspend(c, s); }
+	catch (...) { throw Tracked(&s, 'x'); }
+      }
+    catch (...)
+      {
+	VERIFY( !std::current_exception() );
+	s += "caught";
+	throw Tracked(&s, 'y');
+      }
+  }, "~s~xcaught~y");
+
+  test_function([](fiber_context& c, std::string& s) {
+    try
+      {
+	try { suspend(c, s); }
+	catch (...)
+	  {
+	    try { throw Tracked(&s, 'x'); }
+	    catch (const Tracked&) { s += "inner"; throw; }
+	  }
+      }
+    catch (const Tracked&) { s += "caught"; }
+    s += "behind";
+  }, "~sinner~x");
+
+  test_function([](fiber_context& c, std::string& s) {
+    std::exception_ptr p;
+    try { throw Tracked(&s, 'x'); }
+    catch (...) { p = std::current_exception(); }
+    Log l{s, 'l'};
+    try
+      {
+	try { suspend(c, s); }
+	catch (...) { std::rethrow_exception(p); }
+      }
+    catch (const Tracked&) { s += "caught"; }
+    s += "behind";
+  }, "~s~l~x");
+
+  // The exception is destroyed when it leaves the outer one of the handlers
+  // that have caught the unwinding.
+  test_function([](fiber_context& c, std::string& s) {
+    try
+      {
+	try { suspend(c, s); }
+	catch (...)
+	  {
+	    Log o{s, 'o'};
+	    try { throw; }
+	    catch (...)
+	      {
+		Log i{s, 'i'};
+		throw Tracked(&s, 'x');
+	      }
+	  }
+      }
+    catch (const Tracked&) { s += "caught"; }
+    s += "behind";
+  }, "~s~i~o~x");
+
+  test_function([](fiber_context& c, std::string& s) {
+    try { coroutine(c, s); }
+    catch (const Tracked&) { s += "caught"; }
+    s += "behind";
+  }, "~s~lunhandled~x");
+}
+#endif
+
 // A destructor on the stack that is unwound ends another fiber.
 void
 test_owner()
@@ -608,6 +725,9 @@ main()
   test_two_handlers();
   test_caught_again();
   test_not_caught();
+#ifdef PROTECT_UNWIND
+  test_protected();
+#endif
   test_owner();
   test_store();
   test_deep();

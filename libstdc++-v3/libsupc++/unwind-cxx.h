@@ -436,6 +436,10 @@ __has_exception_header(_Unwind_Exception_Class c)
 // active that has caught the unwinding of a fiber.
 extern void __continue_fiber_unwind(_Unwind_Exception *);
 
+// Called instead of __cxa_end_catch when an exception leaves a handler for
+// everything that has been compiled with -ffiber-protect-unwind.
+extern "C" void __gxx_end_catch_unwind(void *);
+
 static inline void*
 __get_object_from_ue(_Unwind_Exception* eo) throw()
 {
