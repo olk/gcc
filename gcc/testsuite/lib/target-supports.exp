@@ -13289,6 +13289,16 @@ proc check_effective_target_split_stack {} {
     } "-fsplit-stack"]
 }
 
+# Return 1 if programs can be linked with gold, 0 otherwise.  When code that is
+# compiled with -fsplit-stack calls other code, this linker makes sure that the
+# latter has enough stack space.
+
+proc check_effective_target_gold {} {
+    return [check_no_compiler_messages gold executable {
+	int main (void) { return 0; }
+    } "-fuse-ld=gold"]
+}
+
 # Return 1 if this target supports __builtin_fiber_switch, 0 otherwise.
 
 proc check_effective_target_fiber_switch {} {

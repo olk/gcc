@@ -871,6 +871,7 @@ experimental_headers = \
 	${experimental_srcdir}/chrono \
 	${experimental_srcdir}/deque \
 	${experimental_srcdir}/executor \
+	${experimental_srcdir}/fiber_context \
 	${experimental_srcdir}/forward_list \
 	${experimental_srcdir}/functional \
 	${experimental_srcdir}/internet \
