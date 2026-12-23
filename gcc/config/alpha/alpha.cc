@@ -10220,9 +10220,15 @@ alpha_pad_function_end (void)
 	{
 	  rtx pat = PATTERN (next);
 
-	  if (GET_CODE (pat) == SET
-	      && GET_CODE (SET_SRC (pat)) == UNSPEC_VOLATILE
-	      && XINT (SET_SRC (pat), 1) == UNSPECV_LDGP1)
+	  /* Without optimization the insn at the start of an exception handler
+	     has not been split yet.  */
+	  if (GET_CODE (pat) == PARALLEL)
+	    pat = XVECEXP (pat, 0, 0);
+	  if (GET_CODE (pat) == SET)
+	    pat = SET_SRC (pat);
+	  if (GET_CODE (pat) == UNSPEC_VOLATILE
+	      && (XINT (pat, 1) == UNSPECV_LDGP1
+		  || XINT (pat, 1) == UNSPECV_EHR))
 	    emit_insn_after (gen_unop (), insn);
 	}
     }
