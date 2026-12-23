@@ -1649,6 +1649,9 @@ static const scoped_attribute_specs *const rs6000_attribute_table[] =
 #undef TARGET_CAN_ELIMINATE
 #define TARGET_CAN_ELIMINATE rs6000_can_eliminate
 
+#undef TARGET_FIBER_DEFAULT_STACK_SIZE
+#define TARGET_FIBER_DEFAULT_STACK_SIZE rs6000_fiber_default_stack_size
+
 #undef TARGET_CONDITIONAL_REGISTER_USAGE
 #define TARGET_CONDITIONAL_REGISTER_USAGE rs6000_conditional_register_usage
 
@@ -10701,6 +10704,122 @@ rs6000_conditional_register_usage (void)
 }
 
 
+/* Expand fiber_init.  STATE is the address of the state of the fiber, STACK_TOP
+   the end of its stack and ENTRY the address of its first function.  */
+
+void
+rs6000_expand_fiber_init (rtx state, rtx stack_top, rtx entry)
+{
+  /* The function may use the frame of its caller to save the link register, the
+     TOC pointer and, in the 64-bit ELFv1 ABI, its arguments.  */
+  HOST_WIDE_INT size = (DEFAULT_ABI == ABI_AIX ? 112
+			: DEFAULT_ABI == ABI_ELFv2 ? 32 : 16);
+  rtx sp = expand_simple_binop (Pmode, PLUS, stack_top, GEN_INT (-size),
+				NULL_RTX, 1, OPTAB_DIRECT);
+  rtx zero = force_reg (Pmode, const0_rtx);
+  /* The end of the chain of frames.  */
+  emit_move_insn (gen_rtx_MEM (Pmode, sp), zero);
+
+  entry = force_reg (Pmode, entry);
+  rtx toc = zero;
+  if (DEFAULT_ABI == ABI_AIX)
+    {
+      /* ENTRY is the address of a function descriptor.  */
+      toc = force_reg (Pmode, fiber_state_word (entry, 1));
+      entry = force_reg (Pmode, fiber_state_word (entry, 0));
+    }
+
+  emit_move_insn (fiber_state_word (state, 0), sp);
+  emit_move_insn (fiber_state_word (state, 1), zero);
+  emit_move_insn (fiber_state_word (state, 2), entry);
+  emit_move_insn (fiber_state_word (state, 3), toc);
+}
+
+/* Output the code that resumes the fiber with the state at r3.  */
+
+static void
+rs6000_output_fiber_resume (void)
+{
+  if (TARGET_64BIT)
+    {
+      /* A function expects its address in r12.  */
+      output_asm_insn ("ld 12,16(3)", nullptr);
+      output_asm_insn ("ld 31,8(3)", nullptr);
+      output_asm_insn ("ld 2,24(3)", nullptr);
+    }
+  else
+    {
+      output_asm_insn ("lwz 12,8(3)", nullptr);
+      output_asm_insn ("lwz 31,4(3)", nullptr);
+      output_asm_insn ("lwz 30,12(3)", nullptr);
+    }
+  /* A fiber that starts has no caller, which ends the unwinding.  */
+  output_asm_insn ("li 0,0", nullptr);
+  output_asm_insn ("mtlr 0", nullptr);
+  output_asm_insn ("mtctr 12", nullptr);
+  output_asm_insn (TARGET_64BIT ? "ld 1,0(3)" : "lwz 1,0(3)", nullptr);
+  output_asm_insn (rs6000_speculate_indirect_jumps
+		   ? "bctr" : "crset 2\n\tbeqctr- 0\n\tb $", nullptr);
+}
+
+/* Output an insn of the pattern rs6000_fiber_switch<mode>.  */
+
+const char *
+rs6000_output_fiber_switch (void)
+{
+  /* The address at which this fiber continues.  Passes may duplicate the insn,
+     so the label is created here.  */
+  rtx xops[2] = { gen_label_rtx (), gen_label_rtx () };
+  bool save_r30 = (TARGET_64BIT
+		   && fixed_regs[RS6000_PIC_OFFSET_TABLE_REGNUM]);
+
+  output_asm_insn ("bcl 20,31,%l1", xops);
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (xops[1]));
+  output_asm_insn ("mflr 6", nullptr);
+  output_asm_insn ("addi 6,6,%l0-%l1", xops);
+  if (TARGET_64BIT)
+    {
+      output_asm_insn ("std 1,0(5)", nullptr);
+      output_asm_insn ("std 31,8(5)", nullptr);
+      output_asm_insn ("std 6,16(5)", nullptr);
+      output_asm_insn ("std 2,24(5)", nullptr);
+      if (save_r30)
+	output_asm_insn ("std 30,32(5)", nullptr);
+    }
+  else
+    {
+      output_asm_insn ("stw 1,0(5)", nullptr);
+      output_asm_insn ("stw 31,4(5)", nullptr);
+      output_asm_insn ("stw 6,8(5)", nullptr);
+      output_asm_insn ("stw 30,12(5)", nullptr);
+    }
+  rs6000_output_fiber_resume ();
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (xops[0]));
+  if (save_r30)
+    output_asm_insn ("ld 30,32(3)", nullptr);
+  return "";
+}
+
+/* Output an insn of the pattern rs6000_fiber_jump<mode>.  */
+
+const char *
+rs6000_output_fiber_jump (void)
+{
+  rs6000_output_fiber_resume ();
+  return "";
+}
+
+/* Implement TARGET_FIBER_DEFAULT_STACK_SIZE.  64-bit systems have pages of up
+   to 64 KiB.  */
+
+static HOST_WIDE_INT
+rs6000_fiber_default_stack_size (void)
+{
+  return TARGET_64BIT ? 256 * 1024 : 64 * 1024;
+}
+
 /* Output insns to set DEST equal to the constant SOURCE as a series of
    lis, ori and shl instructions and return TRUE.  */
 
