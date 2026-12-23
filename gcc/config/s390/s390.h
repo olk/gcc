@@ -237,6 +237,9 @@ enum processor_flags
 /* This will be overridden by OS headers.  */
 #define TARGET_TPF 0
 
+/* Whether the target supports __builtin_fiber_switch.  */
+#define TARGET_FIBER_SWITCH (!TARGET_TPF)
+
 /* Target CPU builtins.  */
 #define TARGET_CPU_CPP_BUILTINS() s390_cpu_cpp_builtins (pfile)
 

@@ -14518,6 +14518,72 @@ s390_indirect_branch_via_inline_thunk (rtx execute_target)
   fputs ("0:\tj\t0b\n", asm_out_file);
 }
 
+/* Output the code that resumes the fiber with the state at r2.  */
+
+static void
+s390_output_fiber_resume (void)
+{
+  output_asm_insn ("lg\t%%r5,16(%%r2)", nullptr);
+  output_asm_insn ("lg\t%%r11,8(%%r2)", nullptr);
+  output_asm_insn ("lg\t%%r12,24(%%r2)", nullptr);
+  output_asm_insn ("lg\t%%r13,32(%%r2)", nullptr);
+  /* A fiber that starts has no caller, which ends the unwinding.  */
+  output_asm_insn ("lghi\t%%r14,0", nullptr);
+  output_asm_insn ("lg\t%%r15,0(%%r2)", nullptr);
+
+  if (TARGET_INDIRECT_BRANCH_NOBP_JUMP_THUNK)
+    s390_indirect_branch_via_thunk (5, INVALID_REGNUM, NULL_RTX,
+				    s390_indirect_branch_type_jump);
+  else if (TARGET_INDIRECT_BRANCH_NOBP_JUMP_INLINE_THUNK)
+    {
+      /* The thunk executes the branch at this label.  */
+      rtx target = gen_rtx_LABEL_REF (Pmode, gen_label_rtx ());
+      if (TARGET_CPU_Z10)
+	s390_indirect_branch_via_inline_thunk (target);
+      else
+	{
+	  output_asm_insn ("larl\t%%r1,%0", &target);
+	  s390_indirect_branch_via_inline_thunk (gen_rtx_REG (Pmode, 1));
+	}
+      targetm.asm_out.internal_label
+	(asm_out_file, "L", CODE_LABEL_NUMBER (label_ref_label (target)));
+      output_asm_insn ("br\t%%r5", nullptr);
+    }
+  else
+    output_asm_insn ("br\t%%r5", nullptr);
+}
+
+/* Output the insn s390_fiber_switch.  */
+
+const char *
+s390_output_fiber_switch (void)
+{
+  /* The address at which this fiber continues.  Passes may duplicate the insn,
+     so the label is created here.  */
+  rtx_code_label *label = gen_label_rtx ();
+  rtx xops[1] = { label };
+
+  output_asm_insn ("larl\t%%r1,%l0", xops);
+  output_asm_insn ("stg\t%%r15,0(%%r4)", nullptr);
+  output_asm_insn ("stg\t%%r11,8(%%r4)", nullptr);
+  output_asm_insn ("stg\t%%r1,16(%%r4)", nullptr);
+  output_asm_insn ("stg\t%%r12,24(%%r4)", nullptr);
+  output_asm_insn ("stg\t%%r13,32(%%r4)", nullptr);
+  s390_output_fiber_resume ();
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (label));
+  return "";
+}
+
+/* Output the insn s390_fiber_jump.  */
+
+const char *
+s390_output_fiber_jump (void)
+{
+  s390_output_fiber_resume ();
+  return "";
+}
+
 static bool
 s390_valid_pointer_mode (scalar_int_mode mode)
 {
