@@ -75,10 +75,11 @@
 
 # The amount of extra space we ask for.  In general this has to be
 # enough for the dynamic loader to find a symbol and for a signal
-# handler to run.
+# handler to run.  It also has to be enough for _Unwind_Resume, which
+# continues on the old stack when an exception has left the new one.
 
 #ifndef __x86_64__
-#define BACKOFF (1024)
+#define BACKOFF (2560)
 #else
 #define BACKOFF (3584)
 #endif

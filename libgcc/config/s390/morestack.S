@@ -24,9 +24,10 @@
 # <http://www.gnu.org/licenses/>.
 
 # Excess space needed to call ld.so resolver for lazy plt
-# resolution.  Go uses sigaltstack so this doesn't need to
-# also cover signal frame size.
-#define BACKOFF 0x1000
+# resolution, and for _Unwind_Resume, which continues on the old
+# stack when an exception has left the new one.  Go uses sigaltstack
+# so this doesn't need to also cover signal frame size.
+#define BACKOFF 0x1800
 
 #include <auto-host.h>
 
