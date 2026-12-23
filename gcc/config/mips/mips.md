@@ -137,6 +137,7 @@
 
   ;; Blockage and synchronisation.
   UNSPEC_BLOCKAGE
+  UNSPEC_FIBER_JUMP
   UNSPEC_CLEAR_HAZARD
   UNSPEC_RDHWR
   UNSPEC_SYNCI
@@ -7396,6 +7397,90 @@
   { return mips_output_jump (operands, 1, 2, true); }
   [(set_attr "jal" "indirect,direct")
    (set_attr "jal_macro" "no")])
+
+;; Switching between fibers.  The state of a fiber that does not run consists
+;; of its stack pointer, $30, the address at which it continues, and $28.  A
+;; fiber that is resumed finds the address of its state in $4 and the value that
+;; is passed to it in $5, so that a switch can also enter a function.
+
+(define_expand "fiber_init"
+  [(match_operand 0 "register_operand")
+   (match_operand 1 "register_operand")
+   (match_operand 2 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  rtx sp = operands[1];
+  if (TARGET_OLDABI)
+    /* The function may save its arguments in the frame of its caller.  */
+    sp = expand_simple_binop (Pmode, PLUS, sp, GEN_INT (-4 * UNITS_PER_WORD),
+			      NULL_RTX, 1, OPTAB_DIRECT);
+  emit_move_insn (fiber_state_word (operands[0], 0), sp);
+  emit_move_insn (fiber_state_word (operands[0], 1), const0_rtx);
+  emit_move_insn (fiber_state_word (operands[0], 2),
+		  force_reg (Pmode, operands[2]));
+  /* The function sets $28 if it depends on the module.  */
+  emit_move_insn (fiber_state_word (operands[0], 3),
+		  gen_rtx_REG (Pmode, GLOBAL_POINTER_REGNUM));
+  DONE;
+})
+
+(define_expand "fiber_switch"
+  [(match_operand 0 "register_operand")
+   (match_operand 1 "register_operand")
+   (match_operand 2 "register_operand")
+   (match_operand 3 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  rtx value = gen_rtx_REG (Pmode, 5);
+  load_fiber_registers (gen_rtx_REG (Pmode, 4), operands[2], value,
+			operands[3]);
+  emit_move_insn (gen_rtx_REG (Pmode, 6), operands[1]);
+  emit_call_insn (gen_mips_fiber_switch (Pmode));
+  emit_move_insn (operands[0], value);
+  DONE;
+})
+
+;; A call to the fiber with the state at the address in the first of these
+;; registers, with the state of this fiber at the address in the last.
+(define_insn "@mips_fiber_switch<mode>"
+  [(set (reg:P 5)
+	(call (mem:SI (reg:P 4)) (const_int 0)))
+   (use (reg:P 5))
+   (use (reg:P 6))
+   (clobber (reg:SI RETURN_ADDR_REGNUM))]
+  "TARGET_FIBER_SWITCH"
+{
+  return mips_output_fiber_switch ();
+}
+  [(set_attr "type" "unknown")
+   (set_attr "mode" "none")
+   (set_attr "insn_count" "13")])
+
+(define_expand "fiber_jump"
+  [(match_operand 0 "register_operand")
+   (match_operand 1 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  /* The other fiber may read what this function stored.  */
+  emit_insn (gen_blockage ());
+  load_fiber_registers (gen_rtx_REG (Pmode, 4), operands[0],
+			gen_rtx_REG (Pmode, 5), operands[1]);
+  emit_jump_insn (gen_mips_fiber_jump (Pmode));
+  DONE;
+})
+
+(define_insn "@mips_fiber_jump<mode>"
+  [(set (pc)
+	(unspec_volatile:P [(reg:P 4) (reg:P 5)] UNSPEC_FIBER_JUMP))
+   (clobber (reg:P PIC_FUNCTION_ADDR_REGNUM))
+   (clobber (reg:P RETURN_ADDR_REGNUM))]
+  "TARGET_FIBER_SWITCH"
+{
+  return mips_output_fiber_jump ();
+}
+  [(set_attr "type" "unknown")
+   (set_attr "mode" "none")
+   (set_attr "insn_count" "6")])
 
 ;; Call subroutine returning any type.
 

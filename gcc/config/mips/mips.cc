@@ -14251,6 +14251,79 @@ mips_output_jump (rtx *operands, int target_opno, int size_opno, bool link_p)
   return buffer;
 }
 
+/* Output the code that resumes the fiber with the state at $4.  */
+
+static void
+mips_output_fiber_resume (void)
+{
+  /* A function expects its address in $25.  */
+  if (TARGET_64BIT)
+    {
+      output_asm_insn ("ld\t$25,16($4)", nullptr);
+      output_asm_insn ("ld\t$30,8($4)", nullptr);
+      output_asm_insn ("ld\t$28,24($4)", nullptr);
+      output_asm_insn ("ld\t$29,0($4)", nullptr);
+    }
+  else
+    {
+      output_asm_insn ("lw\t$25,8($4)", nullptr);
+      output_asm_insn ("lw\t$30,4($4)", nullptr);
+      output_asm_insn ("lw\t$28,12($4)", nullptr);
+      output_asm_insn ("lw\t$29,0($4)", nullptr);
+    }
+  /* A fiber that starts has no caller, which ends the unwinding.  */
+  output_asm_insn ("%(%<jr\t$25\n\tmove\t$31,$0%>%)", nullptr);
+}
+
+/* Output an insn of the pattern mips_fiber_switch<mode>.  */
+
+const char *
+mips_output_fiber_switch (void)
+{
+  /* The address at which this fiber continues.  Passes may duplicate the insn,
+     so the label is created here.  */
+  rtx xops[2] = { gen_label_rtx (), gen_label_rtx () };
+
+  if (mips_isa_rev >= 6)
+    output_asm_insn ("lapc\t$12,%l0", xops);
+  else
+    {
+      output_asm_insn ("%(%<bal\t%l1\n\tnop%>%)", xops);
+      targetm.asm_out.internal_label (asm_out_file, "L",
+				      CODE_LABEL_NUMBER (xops[1]));
+      output_asm_insn (TARGET_64BIT
+		       ? "daddiu\t$12,$31,%l0-%l1" : "addiu\t$12,$31,%l0-%l1",
+		       xops);
+    }
+  if (TARGET_64BIT)
+    {
+      output_asm_insn ("sd\t$29,0($6)", nullptr);
+      output_asm_insn ("sd\t$30,8($6)", nullptr);
+      output_asm_insn ("sd\t$12,16($6)", nullptr);
+      output_asm_insn ("sd\t$28,24($6)", nullptr);
+    }
+  else
+    {
+      output_asm_insn ("sw\t$29,0($6)", nullptr);
+      output_asm_insn ("sw\t$30,4($6)", nullptr);
+      output_asm_insn ("sw\t$12,8($6)", nullptr);
+      output_asm_insn ("sw\t$28,12($6)", nullptr);
+    }
+  mips_output_fiber_resume ();
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (xops[0]));
+  return "";
+}
+
+/* Output an insn of the pattern mips_fiber_jump<mode>.  */
+
+const char *
+mips_output_fiber_jump (void)
+{
+  mips_output_fiber_resume ();
+  return "";
+}
+
 /* Return the assembly code for INSN, which has the operands given by
    OPERANDS, and which branches to OPERANDS[0] if some condition is true.
    BRANCH_IF_TRUE is the asm template that should be used if OPERANDS[0]
