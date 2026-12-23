@@ -1342,6 +1342,9 @@ UrlSuffix(gcc/Preprocessor-Options.html#index-finput-charset)
 fextern-tls-init
 UrlSuffix(gcc/C_002b_002b-Dialect-Options.html#index-fextern-tls-init)
 
+ffiber-stack-size=
+UrlSuffix(gcc/C_002b_002b-Dialect-Options.html#index-ffiber-stack-size)
+
 ffold-simple-inlines
 UrlSuffix(gcc/C_002b_002b-Dialect-Options.html#index-ffold-simple-inlines)
 

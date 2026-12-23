@@ -2405,6 +2405,12 @@ This macro is defined with the value 1 if the target supports
 @code{__builtin_fiber_init}, @code{__builtin_fiber_switch} and
 @code{__builtin_fiber_jump}.
 
+@item __GCC_FIBER_STACK_SIZE
+This macro is defined by the C++ preprocessor if
+@code{__GCC_HAVE_FIBER_SWITCH} is.  Its value is the size in bytes of the
+stack that the library allocates for a fiber, which can be set with
+@option{-ffiber-stack-size}.
+
 @item __SPLIT_STACK__
 This macro is defined with the value 1 when @option{-fsplit-stack} is in
 use.
