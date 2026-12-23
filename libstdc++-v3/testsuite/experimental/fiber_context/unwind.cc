@@ -42,6 +42,16 @@ struct Log
   ~Log() { (s += '~') += c; }
 };
 
+// An exception that tells when it is destroyed.
+struct Tracked
+{
+  std::string* s;
+  char c;
+  Tracked(std::string* s, char c) : s(s), c(c) { }
+  Tracked(const Tracked&) = default;
+  ~Tracked() { (*s += '~') += c; }
+};
+
 [[gnu::noinline]]
 void
 suspend(fiber_context& c, std::string& s)
@@ -244,14 +254,6 @@ test_nested_handlers()
 void
 test_in_handler()
 {
-  struct Tracked
-  {
-    std::string* s;
-    char c;
-    Tracked(std::string* s, char c) : s(s), c(c) { }
-    Tracked(const Tracked&) = default;
-    ~Tracked() { (*s += '~') += c; }
-  };
   std::string s;
   fiber_context f([&](fiber_context&& c) {
     // The exception is gone when this handler is entered.
@@ -314,6 +316,142 @@ test_two_handlers()
   VERIFY( other.empty() );
   VERIFY( s == "~s~eother" );
   VERIFY( std::uncaught_exceptions() == 0 );
+}
+
+// Unwind a fiber that is suspended in the function f, also if f is called in a
+// handler for another exception.
+template<typename F>
+  void
+  test_function(F f, const std::string& expected)
+  {
+    for (bool in_handler : { false, true })
+      {
+	std::string s;
+	fiber_context g([&](fiber_context&& c) {
+	  Log l{s, 'e'};
+	  if (in_handler)
+	    try { throw Tracked(&s, 'h'); }
+	    catch (const Tracked&) { f(c, s); }
+	  else
+	    f(c, s);
+	  s += "behind";
+	  return std::move(c);
+	});
+	g = std::move(g).resume();
+	unwind(std::move(g));
+	VERIFY( g.empty() );
+	VERIFY( s == expected + (in_handler ? "~h~e" : "~e") );
+	VERIFY( std::uncaught_exceptions() == 0 );
+	VERIFY( !std::current_exception() );
+      }
+  }
+
+// Both handlers can end with the same code, because there is no other cleanup.
+// An exception cannot leave the first one, but the unwinding goes on from the
+// end of the second one.
+[[gnu::noinline]]
+void
+two_types(fiber_context& c, std::string& s)
+{
+  try { suspend(c, s); }
+  catch (const std::exception&) { s += "exception"; }
+  catch (...) { s += "caught"; }
+  s += "behind";
+}
+
+// Find out what the current exception is.
+[[gnu::noinline]]
+void
+classify(std::string& s)
+{
+  try { throw; }
+  catch (const std::exception&) { s += "exception"; }
+  catch (...) { s += "unknown"; }
+  s += "classified";
+}
+
+void
+test_caught_again()
+{
+  test_function(two_types, "~scaught");
+
+  // A handler rethrows the unwinding and catches it again.
+  test_function([](fiber_context& c, std::string& s) {
+    try { suspend(c, s); }
+    catch (...)
+      {
+	classify(s);
+	s += "caught";
+      }
+    s += "behind";
+  }, "~sunknownclassifiedcaught");
+
+  // An exception leaves the inner handler, but not the outer one.
+  test_function([](fiber_context& c, std::string& s) {
+    try { suspend(c, s); }
+    catch (...)
+      {
+	try
+	  {
+	    try { throw; }
+	    catch (...) { throw Tracked(&s, 'x'); }
+	  }
+	catch (const Tracked&) { s += "inner"; }
+	s += "caught";
+      }
+    s += "behind";
+  }, "~sinner~xcaught");
+
+  // Handlers that rethrow it do not count it as an exception.
+  test_function([](fiber_context& c, std::string& s) {
+    struct Count
+    { ~Count() { VERIFY( std::uncaught_exceptions() == 0 ); } } count;
+    try { suspend(c, s); }
+    catch (...) { throw; }
+  }, "~s");
+}
+
+// Nothing catches an exception that a handler throws after it has caught the
+// unwinding.  The exception is destroyed.
+void
+test_not_caught()
+{
+  test_function([](fiber_context& c, std::string& s) {
+    try { suspend(c, s); }
+    catch (...)
+      {
+	Log l{s, 'l'};
+	throw Tracked(&s, 'x');
+      }
+  }, "~s~x~l");
+
+  test_function([](fiber_context& c, std::string& s) {
+    try { suspend(c, s); }
+    catch (...)
+      {
+	try { throw; }
+	catch (...) { throw Tracked(&s, 'x'); }
+      }
+  }, "~s~x");
+
+  test_function([](fiber_context& c, std::string& s) {
+    try { suspend(c, s); }
+    catch (...)
+      {
+	try { throw Tracked(&s, 'x'); }
+	catch (const Tracked&) { s += "inner"; throw; }
+      }
+  }, "~sinner~x");
+
+  // The object p refers to the exception until it is destroyed.
+  test_function([](fiber_context& c, std::string& s) {
+    std::exception_ptr p;
+    try { throw Tracked(&s, 'x'); }
+    catch (...) { p = std::current_exception(); }
+    Log l{s, 'l'};
+    try { suspend(c, s); }
+    catch (...) { std::rethrow_exception(p); }
+  }, "~s~l~x");
 }
 
 // A destructor on the stack that is unwound ends another fiber.
@@ -468,6 +606,8 @@ main()
   test_nested_handlers();
   test_in_handler();
   test_two_handlers();
+  test_caught_again();
+  test_not_caught();
   test_owner();
   test_store();
   test_deep();

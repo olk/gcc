@@ -555,7 +555,9 @@ PERSONALITY_FUNCTION (int version,
       throw_type = ue_header;
       if (actions & _UA_FORCE_UNWIND)
 	{
-	  __GXX_INIT_FORCED_UNWIND_CLASS(ue_header->exception_class);
+	  // __cxa_type_match knows the class of a fiber, too.
+	  if (!__is_gxx_fiber_unwind_class(ue_header->exception_class))
+	    __GXX_INIT_FORCED_UNWIND_CLASS(ue_header->exception_class);
 	}
       else if (!foreign_exception)
 	thrown_ptr = __get_object_from_ue (ue_header);

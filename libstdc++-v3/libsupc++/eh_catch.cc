@@ -50,7 +50,7 @@ __cxxabiv1::__cxa_begin_catch (void *exc_obj_in) _GLIBCXX_NOTHROW
   // empty, then fine.  Otherwise we really have no choice but to terminate.
   // Note that this use of "header" is a lie.  It's fine so long as we only
   // examine header->unwindHeader though.
-  if (!__is_gxx_exception_class(header->unwindHeader.exception_class))
+  if (!__has_exception_header(header->unwindHeader.exception_class))
     {
       if (prev != 0)
 	std::terminate ();
@@ -71,13 +71,18 @@ __cxxabiv1::__cxa_begin_catch (void *exc_obj_in) _GLIBCXX_NOTHROW
   else
     count += 1;
   header->handlerCount = count;
-  globals->uncaughtExceptions -= 1;
 
   if (header != prev)
     {
       header->nextException = prev;
       globals->caughtExceptions = header;
     }
+
+  // The unwinding of a fiber is not an exception.
+  if (__is_gxx_fiber_unwind_class(header->unwindHeader.exception_class))
+    return 0;
+
+  globals->uncaughtExceptions -= 1;
 
   objectp = __gxx_caught_object(exceptionObject);
 
@@ -103,7 +108,7 @@ __cxxabiv1::__cxa_end_catch ()
 
   // A foreign exception couldn't have been stacked (see above),
   // so by definition processing must be complete.
-  if (!__is_gxx_exception_class(header->unwindHeader.exception_class))
+  if (!__has_exception_header(header->unwindHeader.exception_class))
     {
       globals->caughtExceptions = 0;
       _Unwind_DeleteException (&header->unwindHeader);
@@ -120,7 +125,8 @@ __cxxabiv1::__cxa_end_catch ()
     }
   else if (--count == 0)
     {
-      // Handling for this exception is complete.  Destroy the object.
+      // Handling for this exception is complete.  Destroy the object.  The
+      // unwinding of a fiber goes on instead, and the call does not return.
       globals->caughtExceptions = header->nextException;
       _Unwind_DeleteException (&header->unwindHeader);
       return;

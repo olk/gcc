@@ -310,6 +310,33 @@ __GXX_INIT_FORCED_UNWIND_CLASS(_Unwind_Exception_Class c)
   c[7] = '\0';
 }
 
+// See __gxx_fiber_unwind_class below.
+static inline bool
+__is_gxx_fiber_unwind_class(_Unwind_Exception_Class c)
+{
+  return c[0] == 'G'
+	 && c[1] == 'N'
+	 && c[2] == 'U'
+	 && c[3] == 'C'
+	 && c[4] == 'F'
+	 && c[5] == 'I'
+	 && c[6] == 'B'
+	 && c[7] == '\0';
+}
+
+static inline void
+__GXX_INIT_FIBER_UNWIND_CLASS(_Unwind_Exception_Class c)
+{
+  c[0] = 'G';
+  c[1] = 'N';
+  c[2] = 'U';
+  c[3] = 'C';
+  c[4] = 'F';
+  c[5] = 'I';
+  c[6] = 'B';
+  c[7] = '\0';
+}
+
 static inline void*
 __gxx_caught_object(_Unwind_Exception* eo)
 {
@@ -354,9 +381,30 @@ __is_dependent_exception(_Unwind_Exception_Class c)
   return (c & 1);
 }
 
+// This is the class of the forced unwind of a fiber, "GNUCFIB\0", see
+// src/experimental/fiber_context.cc.  It is not a C++ exception, but it has a
+// __cxa_exception header.  Other forced unwinds, e.g. of a thread that is
+// cancelled, do not have one.
+const _Unwind_Exception_Class __gxx_fiber_unwind_class
+= ((((((((_Unwind_Exception_Class) 'G'
+	 << 8 | (_Unwind_Exception_Class) 'N')
+	<< 8 | (_Unwind_Exception_Class) 'U')
+       << 8 | (_Unwind_Exception_Class) 'C')
+      << 8 | (_Unwind_Exception_Class) 'F')
+     << 8 | (_Unwind_Exception_Class) 'I')
+    << 8 | (_Unwind_Exception_Class) 'B')
+   << 8 | (_Unwind_Exception_Class) '\0');
+
+static inline bool
+__is_gxx_fiber_unwind_class(_Unwind_Exception_Class c)
+{
+  return c == __gxx_fiber_unwind_class;
+}
+
 #define __GXX_INIT_PRIMARY_EXCEPTION_CLASS(c) c = __gxx_primary_exception_class
 #define __GXX_INIT_DEPENDENT_EXCEPTION_CLASS(c) \
   c = __gxx_dependent_exception_class
+#define __GXX_INIT_FIBER_UNWIND_CLASS(c) c = __gxx_fiber_unwind_class
 
 // GNU C++ personality routine, Version 0.
 extern "C" _Unwind_Reason_Code __gxx_personality_v0
@@ -376,6 +424,17 @@ __gxx_caught_object(_Unwind_Exception* eo)
   return header->adjustedPtr;
 }
 #endif // !__ARM_EABI_UNWINDER__
+
+// Whether an object of this class has a __cxa_exception header.
+static inline bool
+__has_exception_header(_Unwind_Exception_Class c)
+{
+  return __is_gxx_exception_class(c) || __is_gxx_fiber_unwind_class(c);
+}
+
+// Called if nothing catches an exception.  Does not return if a handler is
+// active that has caught the unwinding of a fiber.
+extern void __continue_fiber_unwind(_Unwind_Exception *);
 
 static inline void*
 __get_object_from_ue(_Unwind_Exception* eo) throw()

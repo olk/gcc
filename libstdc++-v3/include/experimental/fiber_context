@@ -888,14 +888,14 @@ namespace experimental::inline concurrency_v2
    * This is an extension.  The stack of the fiber is unwound, which destroys
    * the objects on it, up to and including the copy of its function.  There is
    * no exception: handlers for a type are not entered.  A handler `catch (...)`
-   * is entered, but the unwinding goes on when it ends.  A handler for
-   * `abi::__forced_unwind` is entered, too, and must rethrow what it caught.  A
-   * fiber that has not been started has no objects on its stack, and its
-   * function is not called.
+   * is entered, but the unwinding goes on when it ends, or when it throws an
+   * exception that nothing catches.  A handler for `abi::__forced_unwind` is
+   * entered, too, and must rethrow what it caught.  A fiber that has not been
+   * started has no objects on its stack, and its function is not called.
    *
    * The program is terminated if the fiber is the first one of a thread, if
-   * another exception leaves a handler, or if a function that is noexcept
-   * would be left.
+   * an exception leaves a handler `catch (...)` and another handler would catch
+   * it, or if a function that is noexcept would be left.
    *
    * @param __f A fiber that this thread can resume.
    */
