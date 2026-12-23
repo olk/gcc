@@ -75,6 +75,7 @@
   UNSPECV_PSPL		; prologue_stack_probe_loop
   UNSPECV_REALIGN
   UNSPECV_EHR		; exception_receiver
+  UNSPECV_EHR_ER	; exception_receiver behind other insns
   UNSPECV_MCOUNT
   UNSPECV_FORCE_MOV
   UNSPECV_LDGP1
@@ -5379,7 +5380,8 @@
 ;; we use alternative GP load approach.
 
 (define_expand "exception_receiver"
-  [(unspec_volatile [(match_dup 0)] UNSPECV_EHR)]
+  [(parallel [(unspec_volatile [(match_dup 0)] UNSPECV_EHR)
+	      (clobber (reg:DI 26))])]
   "TARGET_ABI_OSF"
 {
   if (flag_reorder_blocks_and_partition)
@@ -5389,19 +5391,27 @@
 })
 
 (define_insn "*exception_receiver_2"
-  [(unspec_volatile [(match_operand:DI 0 "memory_operand" "m")] UNSPECV_EHR)]
+  [(unspec_volatile [(match_operand:DI 0 "memory_operand" "m")] UNSPECV_EHR)
+   (clobber (reg:DI 26))]
   "TARGET_ABI_OSF && flag_reorder_blocks_and_partition"
   "ldq $29,%0"
   [(set_attr "type" "ild")])
 
+;; The unwinder enters a landing pad with the address of the landing pad in
+;; $26, and the GP is computed relative to the address of the insns that load
+;; it.  The two differ if the register allocator placed insns ahead of the
+;; receiver, for example to spill a call-saved register that the call which
+;; threw clobbers.
+
 (define_insn_and_split "*exception_receiver_1"
-  [(unspec_volatile [(const_int 0)] UNSPECV_EHR)]
+  [(unspec_volatile [(const_int 0)] UNSPECV_EHR)
+   (clobber (reg:DI 26))]
   "TARGET_ABI_OSF"
 {
   if (TARGET_EXPLICIT_RELOCS)
     return "#";
   else
-    return "ldgp $29,0($26)";
+    return "br $26,$LER%=\n$LER%=:\;ldgp $29,0($26)";
 }
   "&& TARGET_EXPLICIT_RELOCS && reload_completed"
   [(set (match_dup 0)
@@ -5412,9 +5422,28 @@
   operands[0] = pic_offset_table_rtx;
   operands[1] = gen_rtx_REG (Pmode, 26);
   operands[2] = GEN_INT (alpha_next_sequence_number++);
+
+  rtx_insn *prev = prev_nonnote_nondebug_insn (curr_insn);
+  if (!prev || !LABEL_P (prev))
+    {
+      emit_insn (gen_exception_receiver_er_sl_1 (operands[2]));
+      DONE;
+    }
 }
-  [(set_attr "length" "8")
+  [(set_attr "length" "12")
    (set_attr "type" "multi")])
+
+;; One insn, so that nothing gets between the label and the ldah.
+(define_insn "exception_receiver_er_sl_1"
+  [(set (reg:DI 29)
+	(unspec_volatile:DI [(match_operand 0 "const_int_operand")]
+			    UNSPECV_EHR_ER))
+   (clobber (reg:DI 26))]
+  "TARGET_ABI_OSF && TARGET_EXPLICIT_RELOCS"
+  "br $26,$LER%=\n$LER%=:\;ldah $29,0($26)\t\t!gpdisp!%0\;lda $29,0($29)\t\t!gpdisp!%0"
+  [(set_attr "length" "12")
+   (set_attr "type" "multi")
+   (set_attr "cannot_copy" "true")])
 
 (define_expand "nonlocal_goto_receiver"
   [(unspec_volatile [(const_int 0)] UNSPECV_BLOCKAGE)
