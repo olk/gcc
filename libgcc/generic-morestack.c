@@ -109,8 +109,6 @@ morestack_munmap (void * addr, size_t length)
 
 #endif /* defined(__gnu_linux__) */
 
-typedef unsigned uintptr_type __attribute__ ((mode (pointer)));
-
 /* This file contains subroutines that are used by code compiled with
    -fsplit-stack.  */
 
@@ -164,14 +162,6 @@ extern void
 __splitstack_block_signals (int *, int *)
   __attribute__ ((visibility ("default")));
 
-extern void
-__splitstack_getcontext (void *context[10])
-  __attribute__ ((no_split_stack, visibility ("default")));
-
-extern void
-__splitstack_setcontext (void *context[10])
-  __attribute__ ((no_split_stack, visibility ("default")));
-
 extern void *
 __splitstack_makecontext (size_t, void *context[10], size_t *)
   __attribute__ ((visibility ("default")));
@@ -192,17 +182,6 @@ extern void *
 __splitstack_find_context (void *context[10], size_t *, void **, void **,
 			   void **)
   __attribute__ ((visibility ("default")));
-
-/* These functions must be defined by the processor specific code.  */
-
-extern void *__morestack_get_guard (void)
-  __attribute__ ((no_split_stack, visibility ("hidden")));
-
-extern void __morestack_set_guard (void *)
-  __attribute__ ((no_split_stack, visibility ("hidden")));
-
-extern void *__morestack_make_guard (void *, size_t)
-  __attribute__ ((no_split_stack, visibility ("hidden")));
 
 /* When we allocate a stack segment we put this header at the
    start.  */
@@ -231,30 +210,6 @@ struct stack_segment
   void *extra;
 };
 
-/* This structure holds the (approximate) initial stack pointer and
-   size for the system supplied stack for a thread.  This is set when
-   the thread is created.  We also store a sigset_t here to hold the
-   signal mask while splitting the stack, since we don't want to store
-   that on the stack.  */
-
-struct initial_sp
-{
-  /* The initial stack pointer.  */
-  void *sp;
-  /* The stack length.  */
-  size_t len;
-  /* A signal mask, put here so that the thread can use it without
-     needing stack space.  */
-  sigset_t mask;
-  /* Non-zero if we should not block signals.  This is a reversed flag
-     so that the default zero value is the safe value.  The type is
-     uintptr_type because it replaced one of the void * pointers in
-     extra.  */
-  uintptr_type dont_block_signals;
-  /* Some extra space for later extensibility.  */
-  void *extra[4];
-};
-
 /* A list of memory blocks allocated by dynamic stack allocation.
    This is used for code that calls alloca or uses variably sized
    arrays.  */
@@ -276,8 +231,9 @@ struct dynamic_allocation_blocks
    written using new variable names, while still using the existing
    variables in a backward compatible manner.  Symbol versioning is
    also used, although, since these variables are only referenced by
-   code in this file and generic-morestack-thread.c, it is likely that
-   simply using new names will suffice.  */
+   code in this file, generic-morestack-context.c and
+   generic-morestack-thread.c, it is likely that simply using new names
+   will suffice.  */
 
 /* The first stack segment allocated for this thread.  */
 
@@ -1034,60 +990,6 @@ __splitstack_block_signals (int *new, int *old)
     *old = __morestack_initial_sp.dont_block_signals ? 0 : 1;
   if (new != NULL)
     __morestack_initial_sp.dont_block_signals = *new ? 0 : 1;
-}
-
-/* The offsets into the arrays used by __splitstack_getcontext and
-   __splitstack_setcontext.  */
-
-enum __splitstack_context_offsets
-{
-  MORESTACK_SEGMENTS = 0,
-  CURRENT_SEGMENT = 1,
-  CURRENT_STACK = 2,
-  STACK_GUARD = 3,
-  INITIAL_SP = 4,
-  INITIAL_SP_LEN = 5,
-  BLOCK_SIGNALS = 6,
-
-  NUMBER_OFFSETS = 10
-};
-
-/* Get the current split stack context.  This may be used for
-   coroutine switching, similar to getcontext.  The argument should
-   have at least 10 void *pointers for extensibility, although we
-   don't currently use all of them.  This would normally be called
-   immediately before a call to getcontext or swapcontext or
-   setjmp.  */
-
-void
-__splitstack_getcontext (void *context[NUMBER_OFFSETS])
-{
-  memset (context, 0, NUMBER_OFFSETS * sizeof (void *));
-  context[MORESTACK_SEGMENTS] = (void *) __morestack_segments;
-  context[CURRENT_SEGMENT] = (void *) __morestack_current_segment;
-  context[CURRENT_STACK] = (void *) &context;
-  context[STACK_GUARD] = __morestack_get_guard ();
-  context[INITIAL_SP] = (void *) __morestack_initial_sp.sp;
-  context[INITIAL_SP_LEN] = (void *) (uintptr_type) __morestack_initial_sp.len;
-  context[BLOCK_SIGNALS] = (void *) __morestack_initial_sp.dont_block_signals;
-}
-
-/* Set the current split stack context.  The argument should be a
-   context previously passed to __splitstack_getcontext.  This would
-   normally be called immediately after a call to getcontext or
-   swapcontext or setjmp if something jumped to it.  */
-
-void
-__splitstack_setcontext (void *context[NUMBER_OFFSETS])
-{
-  __morestack_segments = (struct stack_segment *) context[MORESTACK_SEGMENTS];
-  __morestack_current_segment =
-    (struct stack_segment *) context[CURRENT_SEGMENT];
-  __morestack_set_guard (context[STACK_GUARD]);
-  __morestack_initial_sp.sp = context[INITIAL_SP];
-  __morestack_initial_sp.len = (size_t) context[INITIAL_SP_LEN];
-  __morestack_initial_sp.dont_block_signals =
-    (uintptr_type) context[BLOCK_SIGNALS];
 }
 
 /* Create a new split stack context.  This will allocate a new stack
