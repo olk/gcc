@@ -173,6 +173,8 @@ extern void s390_indirect_branch_via_thunk (unsigned int regno,
 					    rtx comparison_operator,
 					    enum s390_indirect_branch_type type);
 extern void s390_indirect_branch_via_inline_thunk (rtx execute_target);
+extern const char *s390_output_fiber_switch (void);
+extern const char *s390_output_fiber_jump (void);
 #endif /* RTX_CODE */
 
 /* s390-c.cc routines */
