@@ -2400,6 +2400,11 @@ and swap operations on operands 1, 2, 4, 8 or 16 bytes in length, respectively.
 This macro is defined with the value 1 to show that this version of GCC
 supports @code{__builtin_speculation_safe_value}.
 
+@item __GCC_HAVE_FIBER_SWITCH
+This macro is defined with the value 1 if the target supports
+@code{__builtin_fiber_init}, @code{__builtin_fiber_switch} and
+@code{__builtin_fiber_jump}.
+
 @item __SPLIT_STACK__
 This macro is defined with the value 1 when @option{-fsplit-stack} is in
 use.

@@ -13289,6 +13289,16 @@ proc check_effective_target_split_stack {} {
     } "-fsplit-stack"]
 }
 
+# Return 1 if this target supports __builtin_fiber_switch, 0 otherwise.
+
+proc check_effective_target_fiber_switch {} {
+    return [check_no_compiler_messages fiber_switch object {
+	#ifndef __GCC_HAVE_FIBER_SWITCH
+	# error "no __builtin_fiber_switch"
+	#endif
+    }]
+}
+
 # Return 1 if this target supports the -masm=intel option, 0
 # otherwise
 

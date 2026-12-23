@@ -28,7 +28,11 @@ along with GCC; see the file COPYING3.  If not see
    NUM_ABI_IDS is the maximum number of such ABIs that GCC can handle at once.
    A bitfield with this number of bits can represent any combinaion of the
    supported ABIs.  */
-const size_t NUM_ABI_IDS = 12;
+const size_t NUM_ABI_IDS = 13;
+
+/* The identifier of fiber_switch_abi, which is the same for all targets.  The
+   identifiers of target-specific ABIs are lower.  */
+const size_t FIBER_SWITCH_ABI_ID = NUM_ABI_IDS - 1;
 
 /* Information about one of the target's predefined ABIs.  */
 class predefined_function_abi
@@ -325,6 +329,7 @@ extern target_function_abi_info *this_target_function_abi_info;
   (this_target_function_abi_info->x_function_abis[0])
 #define eh_edge_abi default_function_abi
 
+extern const predefined_function_abi &fiber_switch_abi (void);
 extern HARD_REG_SET call_clobbers_in_region (unsigned int, const_hard_reg_set,
 					     machine_mode mode);
 

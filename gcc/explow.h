@@ -49,6 +49,13 @@ extern rtx force_highpart_subreg (machine_mode, rtx, machine_mode);
 /* Return given rtx, copied into a new temp reg if it was in memory.  */
 extern rtx force_not_mem (rtx);
 
+/* Return the MEM for a word of the state of a fiber that does not run.  */
+extern rtx fiber_state_word (rtx, int);
+
+/* Load the hard registers in which a fiber that is resumed expects the address
+   of its state and a value.  */
+extern void load_fiber_registers (rtx, rtx, rtx, rtx);
+
 /* Return mode and signedness to use when an argument or result in the
    given mode is promoted.  */
 extern machine_mode promote_function_mode (const_tree, machine_mode, int *,

@@ -820,6 +820,30 @@ force_not_mem (rtx x)
   return temp;
 }
 
+/* Return the MEM for word I of the state of a fiber that does not run, see
+   __builtin_fiber_switch.  STATE is the address of the state.  */
+
+rtx
+fiber_state_word (rtx state, int i)
+{
+  return gen_rtx_MEM (word_mode, plus_constant (GET_MODE (state), state,
+						i * UNITS_PER_WORD));
+}
+
+/* A fiber that is resumed expects the address of its state in the hard register
+   STATE_REG and the value that is passed to it in VALUE_REG.  Load STATE and
+   VALUE into these registers.  */
+
+void
+load_fiber_registers (rtx state_reg, rtx state, rtx value_reg, rtx value)
+{
+  /* Nothing may be computed between the two moves.  */
+  state = force_reg (GET_MODE (state_reg), state);
+  value = force_reg (GET_MODE (value_reg), value);
+  emit_move_insn (state_reg, state);
+  emit_move_insn (value_reg, value);
+}
+
 /* Copy X to TARGET (if it's nonzero and a reg)
    or to a new temp reg and return that reg.
    MODE is the mode to use for X in case it is a constant.  */

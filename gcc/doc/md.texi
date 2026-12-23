@@ -6794,6 +6794,53 @@ You will not normally need to define this pattern unless you also define
 @code{builtin_setjmp_setup}.  The single argument is a pointer to the
 @code{jmp_buf}.
 
+@mdindex fiber_init
+@item @samp{fiber_init}
+This pattern prepares a fiber, so that the function whose address is
+operand 2 starts to run when the fiber is resumed for the first time.
+Operand 0 is the address of the state of the fiber and operand 1 the address
+behind the highest byte of its stack.  The function shall find the stack as
+if it had been called, but with a return address that ends the unwinding.  It
+receives the address of its state as first and the value passed by the fiber
+that resumes it as second argument.  See @samp{fiber_switch}.
+
+@mdindex fiber_switch
+@item @samp{fiber_switch}
+This pattern suspends the running fiber and resumes another one.  Operands 1
+and 2 are the addresses, in @code{Pmode}, of the states of the two fibers.
+The pattern stores what is needed to resume the running fiber into the state
+at operand 1.  It then transfers control to the fiber that the state at
+operand 2 describes, with operand 3, a value of mode @code{ptr_mode}, in the
+register that holds the second argument of a function.  A fiber that is
+resumed continues behind the pattern it was suspended in, and operand 0 is
+set to the value that it finds there.
+
+A state has room for six pointers.  Its layout, and the registers in which
+the address of the state and the value are passed, are part of the ABI,
+because the two fibers may be running code of different translation units.
+
+The pattern shall emit a @code{call_insn} that performs the switch; no other
+@code{call_insn} may follow it.  The compiler assumes that this insn clobbers
+all registers, so that values which are live across the switch are stored in
+the stack frame.  There are two exceptions, which the pattern has to save in
+the state and to restore when the fiber is resumed: the hard frame pointer,
+and fixed registers that a normal call preserves, unless they have the same
+value in all functions.  An example is the pointer to a global table.  The
+control registers of the floating-point unit belong to the thread and shall
+not be changed.
+
+This pattern, @samp{fiber_init} and @samp{fiber_jump} have to be defined
+together, under the same condition.
+
+@mdindex fiber_jump
+@item @samp{fiber_jump}
+This pattern resumes the fiber that is described by the state at operand 0, in
+the same way as @samp{fiber_switch}, and passes operand 1 to it.  The fiber
+that executes the pattern does not run again, so nothing is saved.  The
+pattern shall emit a @code{jump_insn}.  Once the stack pointer has been
+changed, the pattern shall not access the stack that it left, because another
+thread of control may already release it.
+
 @mdindex eh_return
 @item @samp{eh_return}
 This pattern, if defined, affects the way @code{__builtin_eh_return},
