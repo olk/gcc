@@ -13116,6 +13116,171 @@ aarch64_end_call_args (cumulative_args_t ca_v)
     aarch64_restore_zt0 (false);
 }
 
+/* Expand fiber_init.  STATE is the address of the state of the fiber, STACK_TOP
+   the end of its stack and ENTRY the address of its first function.  */
+
+void
+aarch64_expand_fiber_init (rtx state, rtx stack_top, rtx entry)
+{
+  emit_move_insn (fiber_state_word (state, 0), stack_top);
+  emit_move_insn (fiber_state_word (state, 1), const0_rtx);
+  emit_move_insn (fiber_state_word (state, 2),
+		  force_reg (DImode, entry));
+}
+
+/* Expand fiber_switch.  FROM and TO are the addresses of the states of this
+   fiber and of the one to resume.  VALUE is passed to the latter, and RESULT is
+   set to the value that this fiber is passed when it is resumed.  */
+
+void
+aarch64_expand_fiber_switch (rtx result, rtx from, rtx to, rtx value)
+{
+  /* The switch is a call to a function that is not streaming and does not
+     share ZA.  */
+  const aarch64_isa_mode isa_mode = AARCH64_DEFAULT_ISA_MODE;
+  if (aarch64_call_switches_pstate_sm (isa_mode))
+    sorry ("%<__builtin_fiber_switch%> in a streaming function");
+
+  if (TARGET_ZA)
+    emit_insn (gen_aarch64_start_private_za_call ());
+
+  rtx value_reg = gen_rtx_REG (DImode, R1_REGNUM);
+  load_fiber_registers (gen_rtx_REG (DImode, R0_REGNUM), to,
+			value_reg, value);
+  emit_move_insn (gen_rtx_REG (DImode, R2_REGNUM), from);
+
+  rtx dest = value_reg;
+  if (TARGET_ZA)
+    {
+      /* The insn commits a lazy save.  */
+      rtx saved = gen_rtx_REG (VNx16BImode, ZA_SAVED_REGNUM);
+      dest = gen_rtx_PARALLEL
+	(VOIDmode,
+	 gen_rtvec (2, gen_rtx_EXPR_LIST (VOIDmode, dest, const0_rtx),
+		    gen_rtx_EXPR_LIST (VOIDmode, saved, const0_rtx)));
+    }
+
+  rtx cookie = aarch64_gen_callee_cookie (isa_mode, false);
+  rtx_call_insn *insn
+    = aarch64_emit_call_insn (gen_aarch64_fiber_switch (dest, cookie));
+  if (TARGET_ZA)
+    {
+      aarch64_add_za_call_uses (insn, isa_mode);
+      emit_insn (gen_aarch64_end_private_za_call ());
+    }
+
+  emit_move_insn (result, value_reg);
+}
+
+/* Expand fiber_jump.  TO is the address of the state of the fiber to resume and
+   VALUE the value that is passed to it.  */
+
+void
+aarch64_expand_fiber_jump (rtx to, rtx value)
+{
+  if (aarch64_call_switches_pstate_sm (AARCH64_DEFAULT_ISA_MODE))
+    sorry ("%<__builtin_fiber_jump%> in a streaming function");
+  if (TARGET_ZA)
+    sorry ("%<__builtin_fiber_jump%> in a function that has SME state");
+
+  /* The other fiber may read what this function stored.  */
+  emit_insn (gen_blockage ());
+  load_fiber_registers (gen_rtx_REG (DImode, R0_REGNUM), to,
+			gen_rtx_REG (DImode, R1_REGNUM), value);
+  emit_jump_insn (gen_aarch64_fiber_jump ());
+}
+
+/* Output the code that turns ZA off.  If a caller of this function has set up a
+   lazy save of ZA, the save is done here: TPIDR2_EL0, which describes the save,
+   belongs to the thread, and the fiber that is resumed would take it for its
+   own.  The function preserves x0 to x13 and does nothing if ZA is not in
+   use.  */
+
+static void
+aarch64_output_fiber_za_disable (void)
+{
+  output_asm_insn ("bl\t__arm_za_disable", nullptr);
+}
+
+/* Output the code that changes to the guarded control stack (GCS) of the fiber
+   with the state at x0.  If SAVE_P, the GCS of this fiber is saved in its
+   state, at x2.
+
+   Word 5 of the state of a fiber is the address of the token on its GCS.  */
+
+static void
+aarch64_output_fiber_gcs (bool save_p)
+{
+  if (!aarch64_gcs_enabled ())
+    return;
+
+  rtx_code_label *label = gen_label_rtx ();
+  rtx xops[1] = { label };
+
+  output_asm_insn ("mov\tx16, 1", nullptr);
+  output_asm_insn ("hint\t40 // chkfeat x16", nullptr);
+  output_asm_insn ("cbnz\tx16, %l0", xops);
+  output_asm_insn ("ldr\tx16, [x0, 40]", nullptr);
+  output_asm_insn ("sys\t#3, c7, c7, #2, x16 // gcsss1", nullptr);
+  /* This puts a token on the GCS of this fiber and returns its address.  */
+  output_asm_insn ("sysl\tx17, #3, c7, c7, #3 // gcsss2", nullptr);
+  if (save_p)
+    output_asm_insn ("str\tx17, [x2, 40]", nullptr);
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (label));
+}
+
+/* Output the code that resumes the fiber with the state at x0.  */
+
+static void
+aarch64_output_fiber_resume (void)
+{
+  output_asm_insn ("ldp\tx17, x29, [x0]", nullptr);
+  output_asm_insn ("ldr\tx16, [x0, 16]", nullptr);
+  /* A fiber that starts has no caller, which ends the unwinding.  */
+  output_asm_insn ("mov\tx30, 0", nullptr);
+  output_asm_insn ("mov\tsp, x17", nullptr);
+  /* A jump through x16 may enter a function that starts with BTI C.  */
+  output_asm_insn ("br\tx16", nullptr);
+  output_asm_insn (aarch64_sls_barrier (aarch64_harden_sls_retbr_p ()),
+		   nullptr);
+}
+
+/* Output the insn aarch64_fiber_switch.  */
+
+const char *
+aarch64_output_fiber_switch (void)
+{
+  /* The address at which this fiber continues.  Passes may duplicate the insn,
+     so the label is created here.  */
+  rtx_code_label *label = gen_label_rtx ();
+  rtx xops[1] = { label };
+
+  aarch64_output_fiber_za_disable ();
+  aarch64_output_fiber_gcs (true);
+  output_asm_insn ("adr\tx16, %l0", xops);
+  output_asm_insn ("mov\tx17, sp", nullptr);
+  output_asm_insn ("stp\tx17, x29, [x2]", nullptr);
+  output_asm_insn ("str\tx16, [x2, 16]", nullptr);
+  aarch64_output_fiber_resume ();
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (label));
+  if (aarch_bti_enabled ())
+    output_asm_insn ("hint\t36 // bti j", nullptr);
+  return "";
+}
+
+/* Output the insn aarch64_fiber_jump.  */
+
+const char *
+aarch64_output_fiber_jump (void)
+{
+  aarch64_output_fiber_za_disable ();
+  aarch64_output_fiber_gcs (false);
+  aarch64_output_fiber_resume ();
+  return "";
+}
+
 /* Emit call insn with PAT and do aarch64-specific handling.  */
 
 rtx_call_insn *

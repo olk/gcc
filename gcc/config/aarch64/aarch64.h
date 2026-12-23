@@ -1291,6 +1291,12 @@ enum aarch64_abi_type
 
 #define TARGET_ILP32	(aarch64_abi & AARCH64_ABI_ILP32)
 
+/* Whether the target supports __builtin_fiber_switch.  Without FP registers
+   the compiler would not save those that callers expect to be preserved.
+   PE systems keep the bounds of the stack of a thread and would have to be
+   told about the switch.  */
+#define TARGET_FIBER_SWITCH (TARGET_FLOAT && !TARGET_ILP32 && !TARGET_PECOFF)
+
 /* We can't use machine_mode inside a generator file because it
    hasn't been created yet; we shouldn't be using any code that
    needs the real definition though, so this ought to be safe.  */

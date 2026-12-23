@@ -417,6 +417,7 @@
     UNSPECV_GCSSS1		; Represent GCSSS1 Xt.
     UNSPECV_GCSSS2		; Represent GCSSS2 Xt.
     UNSPECV_TAG_SPACE		; Represent MTE tag memory space.
+    UNSPECV_FIBER_JUMP		; Represent a jump to another fiber.
     UNSPECV_TSTART		; Represent transaction start.
     UNSPECV_TCOMMIT		; Represent transaction commit.
     UNSPECV_TCANCEL		; Represent transaction cancel.
@@ -8674,6 +8675,79 @@
     return "";
   }
   [(set_attr "type" "csel")]
+)
+
+;; Switching between fibers.  The state of a fiber that does not run consists
+;; of its stack pointer, its frame pointer and the address at which it
+;; continues, and of the address of the token on its guarded control stack in
+;; the sixth word.  A fiber that is resumed finds the address of its state in x0
+;; and the value that is passed to it in x1, so that a switch can also enter a
+;; function.
+
+(define_expand "fiber_init"
+  [(match_operand:DI 0 "register_operand")
+   (match_operand:DI 1 "register_operand")
+   (match_operand:DI 2 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  aarch64_expand_fiber_init (operands[0], operands[1], operands[2]);
+  DONE;
+})
+
+(define_expand "fiber_switch"
+  [(match_operand:DI 0 "register_operand")
+   (match_operand:DI 1 "register_operand")
+   (match_operand:DI 2 "register_operand")
+   (match_operand:DI 3 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  aarch64_expand_fiber_switch (operands[0], operands[1], operands[2],
+			       operands[3]);
+  DONE;
+})
+
+;; A call to the fiber with the state at x0, with the state of this fiber at
+;; x2.  Operand 0 is x1, or a parallel that also has the registers which
+;; represent the state of ZA.
+(define_insn "aarch64_fiber_switch"
+  [(set (match_operand 0 "" "")
+	(call (mem:DI (reg:DI R0_REGNUM)) (const_int 0)))
+   (unspec:DI [(match_operand:DI 1 "const_int_operand")] UNSPEC_CALLEE_ABI)
+   (use (reg:DI R1_REGNUM))
+   (use (reg:DI R2_REGNUM))
+   (clobber (reg:DI LR_REGNUM))]
+  "TARGET_FIBER_SWITCH"
+  {
+    return aarch64_output_fiber_switch ();
+  }
+  [(set_attr "type" "multiple")
+   (set_attr "length" "72")
+   (set_attr "sls_length" "retbr")]
+)
+
+(define_expand "fiber_jump"
+  [(match_operand:DI 0 "register_operand")
+   (match_operand:DI 1 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  aarch64_expand_fiber_jump (operands[0], operands[1]);
+  DONE;
+})
+
+(define_insn "aarch64_fiber_jump"
+  [(set (pc)
+	(unspec_volatile:DI [(reg:DI R0_REGNUM) (reg:DI R1_REGNUM)]
+			    UNSPECV_FIBER_JUMP))
+   (clobber (reg:DI R16_REGNUM))
+   (clobber (reg:DI R17_REGNUM))
+   (clobber (reg:DI LR_REGNUM))]
+  "TARGET_FIBER_SWITCH"
+  {
+    return aarch64_output_fiber_jump ();
+  }
+  [(set_attr "type" "multiple")
+   (set_attr "length" "48")
+   (set_attr "sls_length" "retbr")]
 )
 
 ;; BTI <target> instructions
