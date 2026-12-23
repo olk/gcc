@@ -39,7 +39,8 @@ endif
 headers =
 
 sources = \
-	contract26.cc
+	contract26.cc \
+	fiber_context.cc
 
 # vpath % $(top_srcdir)/src/experimental
 

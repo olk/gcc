@@ -1,0 +1,931 @@
+// <experimental/fiber_context> -*- C++ -*-
+
+// Copyright (C) 2026 Free Software Foundation, Inc.
+//
+// This file is part of the GNU ISO C++ Library.  This library is free
+// software; you can redistribute it and/or modify it under the
+// terms of the GNU General Public License as published by the
+// Free Software Foundation; either version 3, or (at your option)
+// any later version.
+
+// This library is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+
+// Under Section 7 of GPL version 3, you are granted additional
+// permissions described in the GCC Runtime Library Exception, version
+// 3.1, as published by the Free Software Foundation.
+
+// You should have received a copy of the GNU General Public License and
+// a copy of the GCC Runtime Library Exception along with this program;
+// see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
+// <http://www.gnu.org/licenses/>.
+
+/** @file include/experimental/fiber_context
+ *  This is a C++ Library header for P0876, fibers without a scheduler.
+ */
+
+#ifndef _GLIBCXX_EXPERIMENTAL_FIBER_CONTEXT
+#define _GLIBCXX_EXPERIMENTAL_FIBER_CONTEXT 1
+
+#ifdef _GLIBCXX_SYSHDR
+#pragma GCC system_header
+#endif
+
+#include <bits/requires_hosted.h> // for stacks and exceptions
+
+// __GCC_HAVE_FIBER_SWITCH: the compiler supports fibers for the target.
+#if __cplusplus >= 202002L && __GCC_HAVE_FIBER_SWITCH \
+      && !defined __USING_SJLJ_EXCEPTIONS__
+
+#include <cxxabi.h>		// for __cxa_get_globals
+#include <cstddef>		// for byte, size_t
+#include <exception>		// for terminate
+#include <span>
+#include <type_traits>
+#include <bits/functexcept.h>	// for __throw_length_error
+#include <bits/invoke.h>	// for __invoke
+#include <bits/move.h>		// for __exchange, forward, move
+#include <bits/stl_construct.h>	// for destroy_at
+#ifdef __SPLIT_STACK__
+# include <bits/new_throw.h>	// for __throw_bad_alloc
+#endif
+
+// A fiber that runs for the first time finds the arguments of its first
+// function where the switch left them, in registers.
+#ifdef __i386__
+# define _GLIBCXX_FIBER_ENTRY __attribute__((__fastcall__))
+#else
+# define _GLIBCXX_FIBER_ENTRY
+#endif
+
+// For a function that runs when the limit of the stack is not known.
+#ifdef __SPLIT_STACK__
+# define _GLIBCXX_FIBER_NO_SPLIT_STACK __attribute__((__no_split_stack__))
+#else
+# define _GLIBCXX_FIBER_NO_SPLIT_STACK
+#endif
+
+namespace std _GLIBCXX_VISIBILITY(default)
+{
+_GLIBCXX_BEGIN_NAMESPACE_VERSION
+namespace experimental::inline concurrency_v2
+{
+#define __cpp_lib_experimental_fiber_context 202607L
+
+  /// @cond undocumented
+
+  // The functions in src/experimental/fiber_context.cc.  They know nothing
+  // about the state of a fiber, which depends on compiler options.
+  namespace __fiber_support
+  {
+    // Allocate a stack of at least the given size, with a guard page below it.
+    span<byte>
+    __allocate_stack(size_t);
+
+    void
+    __release_stack(span<byte>) noexcept;
+
+#if defined __x86_64__ || defined __i386__ || defined __aarch64__
+    // Allocate a shadow stack of at least the given size.  There is a restore
+    // token in the last word.  The result is empty if the program does not use
+    // shadow stacks.
+# define _GLIBCXX_FIBER_SHADOW_STACK 1
+    span<byte>
+    __allocate_shadow_stack(size_t);
+
+    void
+    __release_shadow_stack(span<byte>) noexcept;
+#endif
+
+    struct _Forced_unwind
+    {
+      // Called at the end of the stack, with the canonical frame address of the
+      // outermost function.  Must not return.
+      void (*_M_end)(_Forced_unwind*, __UINTPTR_TYPE__);
+      // Memory for a __cxa_exception.
+      __attribute__((__aligned__)) void* _M_exception[40];
+    };
+
+    // Unwind the stack of the caller.
+    [[noreturn]]
+    void
+    __force_unwind(_Forced_unwind*);
+  }
+
+  // Translation units that are compiled with different values of these options
+  // cannot exchange fibers.  The linker detects it, because the names differ.
+#ifdef __SPLIT_STACK__
+  inline namespace __split_stack
+  {
+#endif
+#ifdef __SANITIZE_ADDRESS__
+  inline namespace __sanitize_address
+  {
+#endif
+#ifdef __SANITIZE_THREAD__
+  inline namespace __sanitize_thread
+  {
+#endif
+
+  class fiber_context;
+
+  namespace __fiber
+  {
+#ifdef __SPLIT_STACK__
+    // These functions are in libgcc.
+    extern "C"
+    {
+      void*
+      __splitstack_makecontext(size_t, void*[10], size_t*)
+      __attribute__((__nothrow__));
+
+      void
+      __splitstack_releasecontext(void*[10]) __attribute__((__nothrow__));
+
+      void
+      __splitstack_getcontext(void*[10]) __attribute__((__nothrow__));
+
+      void
+      __splitstack_setcontext(void*[10]) __attribute__((__nothrow__));
+
+      void
+      __splitstack_swapcontext(void*[10], void*[10])
+      __attribute__((__nothrow__));
+    }
+#endif
+
+#if defined __SANITIZE_ADDRESS__ || defined __SANITIZE_THREAD__
+    // These functions are in the runtime libraries of the sanitizers.
+    extern "C"
+    {
+# ifdef __SANITIZE_ADDRESS__
+      void
+      __sanitizer_start_switch_fiber(void**, const void*, size_t)
+      __attribute__((__nothrow__));
+
+      void
+      __sanitizer_finish_switch_fiber(void*, const void**, size_t*)
+      __attribute__((__nothrow__));
+# endif
+# ifdef __SANITIZE_THREAD__
+      void*
+      __tsan_get_current_fiber() __attribute__((__nothrow__));
+
+      void*
+      __tsan_create_fiber(unsigned) __attribute__((__nothrow__));
+
+      void
+      __tsan_destroy_fiber(void*) __attribute__((__nothrow__));
+
+      void
+      __tsan_switch_to_fiber(void*, unsigned) __attribute__((__nothrow__));
+# endif
+    }
+#endif
+
+    // The exceptions that a thread handles and propagates.  This is
+    // __cxa_eh_globals; src/experimental/fiber_context.cc checks the layout.
+    struct __attribute__((__may_alias__)) _Eh_globals
+    {
+      void* _M_caught = nullptr;
+      unsigned int _M_uncaught = 0;
+#if defined __ARM_EABI__ && !defined __ARM_DWARF_EH__
+      void* _M_propagating = nullptr;
+
+      bool
+      _M_empty() const noexcept
+      { return !_M_caught && !_M_uncaught && !_M_propagating; }
+#else
+      bool
+      _M_empty() const noexcept
+      { return !_M_caught && !_M_uncaught; }
+#endif
+    };
+
+    // What a fiber_context points to: a fiber that does not run.  The state of
+    // a suspended fiber is in the frame of the function that suspended it, the
+    // state of a prepared fiber is at the top of the stack of the fiber.
+    struct _State
+    {
+      // For __builtin_fiber_switch.  Must be the first member.
+      void* _M_context[6];
+
+      // The exceptions of the thread that owns the fiber, which also identify
+      // the thread.  Null for a prepared fiber, which has no owner.
+      _Eh_globals* _M_owner;
+
+      // If this fiber asks for it (see __on_top), the fiber that is resumed
+      // calls this function before it continues, with the state of this
+      // fiber as argument.  The result represents the previous fiber.
+      _State* (*_M_fn)(_State*);
+
+#ifdef __SPLIT_STACK__
+      // The segments of the stack.  A stack from the user has no segments, and
+      // its limit is null, so that it is never extended.
+      void* _M_segments[10];
+#endif
+
+#ifdef __SANITIZE_ADDRESS__
+      // The bounds of the stack.  They are set when another fiber runs.
+      const void* _M_bottom;
+      size_t _M_size;
+      void* _M_fake_stack;
+#endif
+
+#ifdef __SANITIZE_THREAD__
+      // What ThreadSanitizer knows about the fiber.
+      void* _M_tsan_fiber;
+#endif
+    };
+
+    // This is a function because of -fsplit-stack: the linker makes functions
+    // that call code without split stacks ask for a lot of stack.
+    [[noreturn, __gnu__::__noinline__, __gnu__::__cold__]]
+    inline void
+    __terminate() noexcept
+    { std::terminate(); }
+
+    // The argument of a switch that asks for a call of _M_fn.  It is told from
+    // the address of a state by the lowest bit.
+    inline void*
+    __on_top(_State* __s) noexcept
+    { return reinterpret_cast<char*>(__s) + 1; }
+
+    [[__gnu__::__noinline__, __gnu__::__cold__]]
+    inline _State*
+    __call_on_top(void* __arg)
+    {
+      auto __s = reinterpret_cast<_State*>(static_cast<char*>(__arg) - 1);
+      return __s->_M_fn(__s);
+    }
+
+    // The first thing that a resumed fiber does: get the state of the previous
+    // fiber from the argument of the switch.  The result is null if that fiber
+    // has ended.
+    [[__gnu__::__always_inline__]]
+    inline _State*
+    __previous(void* __arg)
+    {
+      if (reinterpret_cast<__UINTPTR_TYPE__>(__arg) & 1) [[__unlikely__]]
+	return __fiber::__call_on_top(__arg);
+      return static_cast<_State*>(__arg);
+    }
+
+    [[__gnu__::__noinline__, __gnu__::__cold__]]
+    inline _Eh_globals*
+    __this_thread() noexcept
+    {
+      auto __g = __cxxabiv1::__cxa_get_globals();
+#ifdef __SPLIT_STACK__
+      // Not a sibling call: on s390 the linker rejects one to code without
+      // split stacks if the function has no frame.
+      asm ("" : : : "memory");
+#endif
+      return reinterpret_cast<_Eh_globals*>(__g);
+    }
+
+#ifdef __SANITIZE_ADDRESS__
+    // Tell AddressSanitizer that this fiber runs now.  __arg is the argument of
+    // the switch.  The bounds of the stack that has been left are stored in the
+    // state of the previous fiber.
+    inline void
+    __finish_switch(void* __fake_stack, void* __arg) noexcept
+    {
+      auto __p = reinterpret_cast<__UINTPTR_TYPE__>(__arg) & -2;
+      auto __previous = reinterpret_cast<_State*>(__p);
+      __sanitizer_finish_switch_fiber(__fake_stack, &__previous->_M_bottom,
+				      &__previous->_M_size);
+    }
+#endif
+
+    // Suspend the running fiber, with *__self as its state, and continue the
+    // fiber with the state *__to.
+    //
+    // Code that switches between fibers is always generated in the translation
+    // unit of the user, never in the library, because the switch only saves
+    // the registers that the options of the translation unit make available.
+    [[__gnu__::__always_inline__]]
+    inline void*
+    __switch(_State* __to, _State* __self, void* __arg)
+    {
+#ifdef __SANITIZE_ADDRESS__
+      __sanitizer_start_switch_fiber(&__self->_M_fake_stack, __to->_M_bottom,
+				     __to->_M_size);
+#endif
+#ifdef __SANITIZE_THREAD__
+      __self->_M_tsan_fiber = __tsan_get_current_fiber();
+      __tsan_switch_to_fiber(__to->_M_tsan_fiber, 0);
+#endif
+#ifdef __SPLIT_STACK__
+      // This sets the limit of the other stack.  There must not be a call
+      // between here and the switch.
+# if defined __PIC__ && !defined __PIE__
+      // The faster function may prevent loading a library with dlopen.
+      __splitstack_getcontext(__self->_M_segments);
+      __splitstack_setcontext(__to->_M_segments);
+# else
+      __splitstack_swapcontext(__self->_M_segments, __to->_M_segments);
+# endif
+#endif
+      __arg = __builtin_fiber_switch(__self->_M_context, __to->_M_context,
+				     __arg);
+#ifdef __SANITIZE_ADDRESS__
+      __fiber::__finish_switch(__self->_M_fake_stack, __arg);
+#endif
+      return __arg;
+    }
+
+    // End the running fiber, which has the _Fiber object *__self, and continue
+    // the fiber with the state *__to.
+    [[noreturn]]
+    inline void
+    __leave(_State* __to, _State* __self) _GLIBCXX_FIBER_NO_SPLIT_STACK;
+
+    inline void
+    __leave(_State* __to, _State* __self)
+    {
+#ifdef __SANITIZE_ADDRESS__
+      __sanitizer_start_switch_fiber(nullptr, __to->_M_bottom, __to->_M_size);
+#endif
+#ifdef __SANITIZE_THREAD__
+      __tsan_switch_to_fiber(__to->_M_tsan_fiber, 0);
+#endif
+#ifdef __SPLIT_STACK__
+      __splitstack_setcontext(__to->_M_segments);
+#endif
+      __builtin_fiber_jump(__to->_M_context, __fiber::__on_top(__self));
+    }
+
+    // The part of __resume for a fiber that handles or propagates exceptions.
+    // They stay with the fiber while it is suspended: the fiber that is
+    // resumed expects to find none.
+    [[__gnu__::__noinline__, __gnu__::__cold__]]
+    inline _State*
+    __resume_with_exceptions(_State* __to, _State* __self, void* __arg)
+    {
+      _Eh_globals& __current = *__self->_M_owner;
+      const _Eh_globals __saved = __current;
+      __current = _Eh_globals();
+      __arg = __fiber::__switch(__to, __self, __arg);
+      // Before a function is called on top of this fiber.
+      __current = __saved;
+      return __fiber::__previous(__arg);
+    }
+
+    // Suspend the running fiber, with *__self as its state, and resume the
+    // fiber with the state *__to.  __arg is __self or __on_top(__self).
+    [[__gnu__::__always_inline__]]
+    inline _State*
+    __resume(_State* __to, _State* __self, void* __arg)
+    {
+      _Eh_globals* __g = __to->_M_owner;
+      if (!__g) [[__unlikely__]]
+	__g = __fiber::__this_thread();
+      __self->_M_owner = __g;
+      if (!__g->_M_empty()) [[__unlikely__]]
+	return __fiber::__resume_with_exceptions(__to, __self, __arg);
+      return __fiber::__previous(__fiber::__switch(__to, __self, __arg));
+    }
+
+    // Access to the state of a fiber_context.
+    struct _Access
+    {
+      static fiber_context
+      _S_make(_State*) noexcept;
+
+      static _State*
+      _S_release(fiber_context&) noexcept;
+    };
+
+    template<typename _Fn>
+      concept __fiber_function
+	= is_invocable_v<_Fn, fiber_context>
+	    && is_same_v<invoke_result_t<_Fn, fiber_context>&&,
+			 fiber_context&&>;
+
+    // The state of a fiber that is suspended in resume_with.
+    template<typename _Fn>
+      struct _Resume_with
+      {
+	_State _M_state; // Must be the first member.
+	remove_reference_t<_Fn>* _M_fn;
+
+	static _State*
+	_S_call(_State* __caller)
+	{
+	  auto __self = reinterpret_cast<_Resume_with*>(__caller);
+	  fiber_context __returned
+	    = std::__invoke(std::forward<_Fn>(*__self->_M_fn),
+			    _Access::_S_make(__caller));
+	  return _Access::_S_release(__returned);
+	}
+      };
+
+    // The state of an explicit fiber is aligned to this, so that unwind can
+    // find it from the end of the stack.
+    inline constexpr size_t __alignment = 256;
+
+    // The size that a stack must have in addition to the _Fiber object.
+    inline constexpr size_t __min_stack_size = 8192;
+
+#ifdef _GLIBCXX_FIBER_SHADOW_STACK
+    // The stack for the copies of the return addresses, if the program protects
+    // them in this way.
+    struct _Shadow_stack
+    {
+      explicit
+      _Shadow_stack(size_t __n)
+      : _M_span(__fiber_support::__allocate_shadow_stack(__n))
+      { }
+
+      _Shadow_stack(const _Shadow_stack&) = delete;
+      _Shadow_stack& operator=(const _Shadow_stack&) = delete;
+
+      ~_Shadow_stack()
+      {
+	if (_M_span.data())
+	  __fiber_support::__release_shadow_stack(_M_span);
+      }
+
+      // The restore token, for __builtin_fiber_switch.
+      void*
+      _M_token() const noexcept
+      {
+	if (_M_span.data())
+	  return _M_span.data() + _M_span.size() - sizeof(void*);
+	return nullptr;
+      }
+
+      span<byte> _M_span;
+    };
+#endif
+
+    // An explicit fiber: the object is at the top of the stack.
+    template<typename _Fn, typename _Del>
+      struct _Fiber : _State
+      {
+	template<typename _Fn2, typename _Del2>
+	  _Fiber(span<byte> __stack, _Fn2&& __entry, _Del2&& __del)
+	  : _State(),
+#ifdef _GLIBCXX_FIBER_SHADOW_STACK
+	    // A call takes more space on the stack than on the shadow stack.
+# ifdef __SPLIT_STACK__
+	    // This one does not grow.
+	    _M_shadow_stack(8 * 1024 * 1024),
+# else
+	    _M_shadow_stack(__stack.size()),
+# endif
+#endif
+	    _M_stack(__stack), _M_entry(std::forward<_Fn2>(__entry)),
+	    _M_deleter(std::forward<_Del2>(__del))
+	  { this->_M_fn = &_S_finish; }
+
+	_Fiber(const _Fiber&) = delete;
+	_Fiber& operator=(const _Fiber&) = delete;
+
+	// Prepare a fiber.
+	template<typename _Fn2, typename _Del2>
+	  static _State*
+	  _S_create(span<byte> __stack, _Fn2&& __entry, _Del2&& __del)
+	  {
+	    static_assert(alignof(_Fiber) <= __alignment);
+	    auto __end = reinterpret_cast<__UINTPTR_TYPE__>(__stack.data())
+			   + __stack.size();
+	    auto __p = (__end - sizeof(_Fiber)) & -__alignment;
+	    void* __top = reinterpret_cast<void*>(__p);
+	    auto __self = ::new(__top) _Fiber(__stack,
+					      std::forward<_Fn2>(__entry),
+					      std::forward<_Del2>(__del));
+	    __builtin_fiber_init(__self->_M_context, __top,
+				 reinterpret_cast<void(*)(void*, void*)>(
+				   &_S_run));
+#ifdef _GLIBCXX_FIBER_SHADOW_STACK
+	    __self->_M_context[5] = __self->_M_shadow_stack._M_token();
+#endif
+#ifdef __SANITIZE_ADDRESS__
+	    __self->_M_bottom = __stack.data();
+	    __self->_M_size = __stack.size();
+#endif
+#ifdef __SANITIZE_THREAD__
+	    __self->_M_tsan_fiber = __tsan_create_fiber(0);
+#endif
+	    return __self;
+	  }
+
+	// The first function of the fiber.  It is not noexcept, because unwind
+	// passes it.  An exception that leaves the entry function finds no
+	// handler, so that the program terminates.
+	[[noreturn]] _GLIBCXX_FIBER_ENTRY
+	static void
+	_S_run(void* __context, void* __arg)
+	{
+#ifdef __SANITIZE_ADDRESS__
+	  __fiber::__finish_switch(nullptr, __arg);
+#endif
+	  auto __self
+	    = static_cast<_Fiber*>(static_cast<_State*>(__context));
+	  // From now on the state of the fiber is elsewhere if it is suspended.
+	  // This tells unwind that the object is the state of a fiber.
+	  __self->_M_owner = reinterpret_cast<_Eh_globals*>(__self);
+
+	  _State* __previous = __fiber::__previous(__arg);
+	  fiber_context __successor
+	    = std::__invoke(__self->_M_entry, _Access::_S_make(__previous));
+	  _State* __next = _Access::_S_release(__successor);
+	  if (!__next) [[__unlikely__]]
+	    __fiber::__terminate();
+	  __fiber::__leave(__next, __self);
+	}
+
+	// Called by the next fiber after this one has ended.
+	static _State*
+	_S_finish(_State* __s) noexcept
+	{
+	  auto __self = static_cast<_Fiber*>(__s);
+#ifdef __SANITIZE_THREAD__
+	  __tsan_destroy_fiber(__self->_M_tsan_fiber);
+#endif
+	  _Del __del(std::move(__self->_M_deleter));
+	  span<byte> __stack = __self->_M_stack;
+	  std::destroy_at(__self);
+	  std::__invoke(__del, __stack);
+	  return nullptr;
+	}
+
+#ifdef _GLIBCXX_FIBER_SHADOW_STACK
+	_Shadow_stack _M_shadow_stack;
+#endif
+	span<byte> _M_stack;
+	[[no_unique_address]] _Fn _M_entry;
+	[[no_unique_address]] _Del _M_deleter;
+      };
+
+    // The deleter for a stack that the library has allocated.
+    struct _Stack_deleter
+    {
+#ifdef __SPLIT_STACK__
+      void
+      operator()(span<byte>) noexcept
+      { __splitstack_releasecontext(_M_segments); }
+
+      void* _M_segments[10];
+#else
+      void
+      operator()(span<byte> __stack) const noexcept
+      { __fiber_support::__release_stack(__stack); }
+#endif
+    };
+
+    // Allocates a stack, and releases it if the fiber cannot be prepared.
+    struct _Stack
+    {
+      explicit
+      _Stack(size_t __n)
+#ifdef __SPLIT_STACK__
+      {
+	size_t __size;
+	void* __p = __splitstack_makecontext(__n, _M_deleter._M_segments,
+					     &__size);
+	if (!__p)
+	  std::__throw_bad_alloc();
+	_M_span = { static_cast<byte*>(__p), __size };
+      }
+#else
+      : _M_span(__fiber_support::__allocate_stack(__n))
+      { }
+#endif
+
+      _Stack(const _Stack&) = delete;
+      _Stack& operator=(const _Stack&) = delete;
+
+      ~_Stack()
+      {
+	if (_M_span.data())
+	  _M_deleter(_M_span);
+      }
+
+      // The fiber with the state *__s owns the stack from now on.
+      _State*
+      _M_release(_State* __s) noexcept
+      {
+#ifdef __SPLIT_STACK__
+	__builtin_memcpy(__s->_M_segments, _M_deleter._M_segments,
+			 sizeof(__s->_M_segments));
+#endif
+	_M_span = {};
+	return __s;
+      }
+
+      span<byte> _M_span;
+      [[no_unique_address]] _Stack_deleter _M_deleter;
+    };
+
+    // The state of a fiber that waits until another one has been unwound.
+    struct _Unwinder
+    {
+      _State _M_state; // Must be the first member.
+      __fiber_support::_Forced_unwind _M_unwind;
+
+      // The _M_fn of the state.  Unwinds the stack that it is called on.
+      [[noreturn]]
+      static _State*
+      _S_start(_State* __s)
+      {
+	auto __self = reinterpret_cast<_Unwinder*>(__s);
+	__fiber_support::__force_unwind(&__self->_M_unwind);
+      }
+
+      // Called at the end of the stack: resume the fiber that waits.  The
+      // unwinder may already have set the limit of another segment of a split
+      // stack.
+      [[noreturn]]
+      static void
+      _S_end(__fiber_support::_Forced_unwind*, __UINTPTR_TYPE__)
+      _GLIBCXX_FIBER_NO_SPLIT_STACK;
+    };
+
+    inline void
+    _Unwinder::_S_end(__fiber_support::_Forced_unwind* __u,
+		      __UINTPTR_TYPE__ __cfa)
+    {
+      // The stack of an explicit fiber ends just below its _Fiber object.
+      // There is something else at the end of the stack of a thread, or its
+      // first function has no address of a frame (alpha).
+      __cfa = (__cfa + __alignment - 1) & -__alignment;
+      auto __fiber = reinterpret_cast<_State*>(__cfa);
+      if (!__fiber
+	  || __fiber->_M_owner != reinterpret_cast<_Eh_globals*>(__fiber))
+	__fiber::__terminate();
+      auto __self = reinterpret_cast<_Unwinder*>(
+		      reinterpret_cast<char*>(__u)
+			- __builtin_offsetof(_Unwinder, _M_unwind));
+      __fiber::__leave(&__self->_M_state, __fiber);
+    }
+
+    // End the suspended fiber with the state *__s.
+    [[__gnu__::__noinline__, __gnu__::__cold__]]
+    inline void
+    __unwind(_State* __s)
+    {
+      _Unwinder __self{};
+      __self._M_state._M_fn = &_Unwinder::_S_start;
+      __self._M_unwind._M_end = &_Unwinder::_S_end;
+      __fiber::__resume(__s, &__self._M_state,
+			__fiber::__on_top(&__self._M_state));
+    }
+  } // namespace __fiber
+  /// @endcond
+
+  /** A fiber that does not run, or nothing.
+   *
+   * A fiber is a function that runs on a stack of its own.  It can be suspended
+   * at any point, together with the functions it has called, to be resumed
+   * later.  An object of this class represents a fiber that has not been
+   * started or is suspended.  Resuming the fiber leaves the object empty, and
+   * the fiber that is suspended for it is represented by a new object, which is
+   * passed to the fiber that runs.
+   *
+   * After a fiber has been resumed for the first time, it can only be resumed
+   * by the same thread.
+   *
+   * Programs that use this class must be linked with -lstdc++exp.
+   *
+   * @since C++20
+   */
+  class fiber_context
+  {
+  public:
+    /// An object that represents no fiber.
+    fiber_context() noexcept = default;
+
+    /** Prepare a fiber that calls a function.
+     *
+     * The fiber runs a copy of the function, on a stack that the library
+     * allocates.  The size of the stack is set by `-ffiber-stack-size`.  With
+     * `-fsplit-stack` this is the size of the first segment of the stack, which
+     * grows when it is too small.
+     *
+     * @param __entry A function that takes the fiber that was suspended to
+     *		      run this one and returns the fiber to run after this one.
+     * @throws std::bad_alloc if there is no memory for the stack.
+     * @throws std::system_error if the program uses shadow stacks, but the
+     *	       system does not support them for fibers.
+     */
+    // The size is a template argument, so that translation units with
+    // different sizes do not share a definition of this constructor.
+    template<typename _Fn, size_t _StackSize = __GCC_FIBER_STACK_SIZE>
+      requires (!is_same_v<remove_cvref_t<_Fn>, fiber_context>)
+      explicit
+      fiber_context(_Fn&& __entry)
+      {
+	static_assert(is_constructible_v<decay_t<_Fn>, _Fn>);
+	static_assert(__fiber::__fiber_function<decay_t<_Fn>>,
+		      "the function of a fiber must be callable with a "
+		      "fiber_context&& and return a fiber_context");
+
+	using _Fiber = __fiber::_Fiber<decay_t<_Fn>, __fiber::_Stack_deleter>;
+	// A large function object does not take the space of the stack.
+	constexpr size_t __extra
+	  = sizeof(_Fiber) > __fiber::__min_stack_size / 4 ? sizeof(_Fiber) : 0;
+
+	__fiber::_Stack __stack(_StackSize + __extra);
+	__fiber::_State* __s
+	  = _Fiber::_S_create(__stack._M_span, std::forward<_Fn>(__entry),
+			      __stack._M_deleter);
+	_M_state = __stack._M_release(__s);
+      }
+
+    /** Prepare a fiber that calls a function on a given stack.
+     *
+     * @param __entry As for the other constructor.
+     * @param __stack Memory for the stack, the copy of the function and the
+     *		      copy of the deleter.
+     * @param __deleter A function that is called with the stack after the fiber
+     *			has ended.
+     * @throws std::length_error if the stack is too small.
+     * @throws std::bad_alloc, std::system_error as for the other constructor.
+     *
+     * If the constructor throws, the deleter is not called.  The stack does not
+     * grow, not even with `-fsplit-stack`.
+     */
+    template<typename _Fn, typename _Del>
+      fiber_context(_Fn&& __entry, span<byte> __stack, _Del&& __deleter)
+      {
+	static_assert(is_constructible_v<decay_t<_Fn>, _Fn>);
+	static_assert(is_constructible_v<decay_t<_Del>, _Del>);
+	static_assert(__fiber::__fiber_function<decay_t<_Fn>>,
+		      "the function of a fiber must be callable with a "
+		      "fiber_context&& and return a fiber_context");
+	static_assert(is_invocable_v<decay_t<_Del>, span<byte>>,
+		      "the deleter must be callable with a span<byte>");
+
+	using _Fiber = __fiber::_Fiber<decay_t<_Fn>, decay_t<_Del>>;
+	if (__stack.size() < sizeof(_Fiber) + __fiber::__alignment
+			       + __fiber::__min_stack_size)
+	  std::__throw_length_error(__N("fiber_context: stack is too small"));
+	_M_state = _Fiber::_S_create(__stack, std::forward<_Fn>(__entry),
+				     std::forward<_Del>(__deleter));
+      }
+
+    /// Terminates the program if the object represents a fiber.
+    ~fiber_context()
+    {
+      if (_M_state) [[__unlikely__]]
+	__fiber::__terminate();
+    }
+
+    fiber_context(fiber_context&& __other) noexcept
+    : _M_state(std::__exchange(__other._M_state, nullptr))
+    { }
+
+    /// Terminates the program if the object represents a fiber.
+    fiber_context&
+    operator=(fiber_context&& __other) noexcept
+    {
+      if (_M_state) [[__unlikely__]]
+	__fiber::__terminate();
+      _M_state = std::__exchange(__other._M_state, nullptr);
+      return *this;
+    }
+
+    /** Suspend the running fiber and resume the one that the object represents.
+     *
+     * The object is empty afterwards.
+     *
+     * @return When the suspended fiber is resumed: an object for the fiber that
+     *	       resumed it, or an empty object if that fiber has ended.
+     */
+    [[__gnu__::__always_inline__]]
+    fiber_context
+    resume() &&
+    {
+      __glibcxx_assert(can_resume());
+      __fiber::_State __self;
+      return fiber_context(__fiber::__resume(std::__exchange(_M_state, nullptr),
+					     &__self, &__self));
+    }
+
+    /** Like resume, but the resumed fiber first calls a function.
+     *
+     * @param __fn A function that takes the suspended fiber.  The resumed fiber
+     *		   receives the fiber that the function returns, or the
+     *		   exception that it throws.
+     */
+    template<typename _Fn>
+      [[__gnu__::__always_inline__]]
+      fiber_context
+      resume_with(_Fn&& __fn) &&
+      {
+	static_assert(__fiber::__fiber_function<decay_t<_Fn>>,
+		      "the argument of resume_with must be callable with a "
+		      "fiber_context&& and return a fiber_context");
+	__glibcxx_assert(can_resume());
+
+	__fiber::_Resume_with<_Fn> __self;
+	__self._M_state._M_fn = &__fiber::_Resume_with<_Fn>::_S_call;
+	__self._M_fn = std::__addressof(__fn);
+	return fiber_context(__fiber::__resume(
+			       std::__exchange(_M_state, nullptr),
+			       &__self._M_state,
+			       __fiber::__on_top(&__self._M_state)));
+      }
+
+    /// Whether the object represents a fiber that this thread can resume.
+    [[nodiscard]]
+    bool
+    can_resume() const noexcept
+    {
+      if (!_M_state)
+	return false;
+      return !_M_state->_M_owner
+	       || _M_state->_M_owner == __fiber::__this_thread();
+    }
+
+    /// Whether the object represents a fiber.
+    explicit
+    operator bool() const noexcept
+    { return _M_state != nullptr; }
+
+    /// Whether the object does not represent a fiber.
+    [[nodiscard]]
+    bool
+    empty() const noexcept
+    { return _M_state == nullptr; }
+
+    void
+    swap(fiber_context& __other) noexcept
+    { std::swap(_M_state, __other._M_state); }
+
+    friend void
+    swap(fiber_context& __lhs, fiber_context& __rhs) noexcept
+    { __lhs.swap(__rhs); }
+
+  private:
+    friend struct __fiber::_Access;
+
+    explicit
+    fiber_context(__fiber::_State* __s) noexcept
+    : _M_state(__s)
+    { }
+
+    __fiber::_State* _M_state = nullptr;
+  };
+
+  /// @cond undocumented
+  inline fiber_context
+  __fiber::_Access::_S_make(_State* __s) noexcept
+  { return fiber_context(__s); }
+
+  inline __fiber::_State*
+  __fiber::_Access::_S_release(fiber_context& __f) noexcept
+  { return std::__exchange(__f._M_state, nullptr); }
+  /// @endcond
+
+  /** End a fiber without letting it continue.
+   *
+   * This is an extension.  The stack of the fiber is unwound, which destroys
+   * the objects on it, up to and including the copy of its function.  There is
+   * no exception: handlers for a type are not entered.  A handler `catch (...)`
+   * is entered, but the unwinding goes on when it ends.  A handler for
+   * `abi::__forced_unwind` is entered, too, and must rethrow what it caught.  A
+   * fiber that has not been started has no objects on its stack, and its
+   * function is not called.
+   *
+   * The program is terminated if the fiber is the first one of a thread, if
+   * another exception leaves a handler, or if a function that is noexcept
+   * would be left.
+   *
+   * @param __f A fiber that this thread can resume.
+   */
+  inline void
+  unwind(fiber_context&& __f)
+  {
+    __glibcxx_assert(__f.can_resume());
+    __fiber::_State* __s = __fiber::_Access::_S_release(__f);
+    if (__s->_M_owner)
+      __fiber::__unwind(__s);
+    else
+      __s->_M_fn(__s);
+  }
+
+#ifdef __SANITIZE_THREAD__
+  } // namespace __sanitize_thread
+#endif
+#ifdef __SANITIZE_ADDRESS__
+  } // namespace __sanitize_address
+#endif
+#ifdef __SPLIT_STACK__
+  } // namespace __split_stack
+#endif
+} // namespace experimental::concurrency_v2
+_GLIBCXX_END_NAMESPACE_VERSION
+} // namespace std
+
+#undef _GLIBCXX_FIBER_ENTRY
+#undef _GLIBCXX_FIBER_NO_SPLIT_STACK
+#undef _GLIBCXX_FIBER_SHADOW_STACK
+
+#endif // C++20 && fibers
+#endif // _GLIBCXX_EXPERIMENTAL_FIBER_CONTEXT
