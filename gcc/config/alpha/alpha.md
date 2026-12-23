@@ -76,6 +76,7 @@
   UNSPECV_REALIGN
   UNSPECV_EHR		; exception_receiver
   UNSPECV_EHR_ER	; exception_receiver behind other insns
+  UNSPECV_FIBER_JUMP	; jump to another fiber
   UNSPECV_MCOUNT
   UNSPECV_FORCE_MOV
   UNSPECV_LDGP1
@@ -3619,6 +3620,82 @@
 }
   [(set_attr "type" "jsr")
    (set_attr "length" "12,16")])
+
+;; Switching between fibers.  The state of a fiber that does not run consists
+;; of its stack pointer, $15, the address at which it continues, and $29.  A
+;; fiber that is resumed finds the address of its state in $16 and the value
+;; that is passed to it in $17, so that a switch can also enter a function.
+
+(define_expand "fiber_init"
+  [(match_operand:DI 0 "register_operand")
+   (match_operand:DI 1 "register_operand")
+   (match_operand:DI 2 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  emit_move_insn (fiber_state_word (operands[0], 0), operands[1]);
+  emit_move_insn (fiber_state_word (operands[0], 1), const0_rtx);
+  emit_move_insn (fiber_state_word (operands[0], 2),
+		  force_reg (DImode, operands[2]));
+  /* The function computes the global pointer from its address.  */
+  emit_move_insn (fiber_state_word (operands[0], 3), const0_rtx);
+  DONE;
+})
+
+(define_expand "fiber_switch"
+  [(match_operand:DI 0 "register_operand")
+   (match_operand:DI 1 "register_operand")
+   (match_operand:DI 2 "register_operand")
+   (match_operand:DI 3 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  rtx value = gen_rtx_REG (Pmode, 17);
+  load_fiber_registers (gen_rtx_REG (Pmode, 16), operands[2], value,
+			operands[3]);
+  emit_move_insn (gen_rtx_REG (Pmode, 18), operands[1]);
+  emit_call_insn (gen_alpha_fiber_switch ());
+  emit_move_insn (operands[0], value);
+  DONE;
+})
+
+;; A call to the fiber with the state at the address in the first of these
+;; registers, with the state of this fiber at the address in the last.
+(define_insn "alpha_fiber_switch"
+  [(set (reg:DI 17)
+	(call (mem:SI (reg:DI 16)) (const_int 0)))
+   (use (reg:DI 17))
+   (use (reg:DI 18))
+   (clobber (reg:DI 26))]
+  "TARGET_FIBER_SWITCH"
+{
+  return alpha_output_fiber_switch ();
+}
+  [(set_attr "type" "multi")
+   (set_attr "length" "48")])
+
+(define_expand "fiber_jump"
+  [(match_operand:DI 0 "register_operand")
+   (match_operand:DI 1 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  /* The other fiber may read what this function stored.  */
+  emit_insn (gen_blockage ());
+  load_fiber_registers (gen_rtx_REG (Pmode, 16), operands[0],
+			gen_rtx_REG (Pmode, 17), operands[1]);
+  emit_jump_insn (gen_alpha_fiber_jump ());
+  DONE;
+})
+
+(define_insn "alpha_fiber_jump"
+  [(set (pc)
+	(unspec_volatile:DI [(reg:DI 16) (reg:DI 17)] UNSPECV_FIBER_JUMP))
+   (clobber (reg:DI 26))
+   (clobber (reg:DI 27))]
+  "TARGET_FIBER_SWITCH"
+{
+  return alpha_output_fiber_jump ();
+}
+  [(set_attr "type" "multi")
+   (set_attr "length" "24")])
 
 ;; Call subroutine returning any type.
 
