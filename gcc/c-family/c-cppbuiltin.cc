@@ -1704,6 +1704,9 @@ c_cpp_builtins (cpp_reader *pfile)
   else if (flag_stack_protect == SPCT_FLAG_DEFAULT)
     cpp_define (pfile, "__SSP__=1");
 
+  if (flag_split_stack)
+    cpp_define (pfile, "__SPLIT_STACK__");
+
   if (flag_openacc)
     cpp_define (pfile, "_OPENACC=201711");
 
