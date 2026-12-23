@@ -2528,7 +2528,9 @@ g++ -std=c++20 -ffiber-stack-size=1MiB prog.cc -lstdc++exp
        objects on its stack.  Handlers for all exceptions,
        <code>catch (...)</code>, are entered, but the unwinding goes on when they
        end, or when they throw an exception that nothing catches.  If another
-       handler would catch the exception, the program is terminated.  A handler
+       handler would catch the exception, the program is terminated, unless the
+       first handler is compiled with <option>-ffiber-protect-unwind</option>.
+       Then the exception is destroyed and the unwinding goes on.  A handler
        for <classname>abi::__forced_unwind</classname> must rethrow what it has
        caught.
      </para>

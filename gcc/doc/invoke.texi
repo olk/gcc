@@ -229,7 +229,8 @@ in the following sections.
 -fcontracts-client-check=@r{[}none@r{|}pre@r{|}all@r{]}
 -fcontracts-definition-check=@r{[}on@r{|}off@r{]}
 -fcoroutines  -fdiagnostics-all-candidates
--fno-elide-constructors  -ffiber-stack-size=@var{byte-size}
+-fno-elide-constructors  -ffiber-protect-unwind
+-ffiber-stack-size=@var{byte-size}
 -fno-enforce-eh-specs
 -fext-numeric-literals
 -fno-gnu-keywords
@@ -3539,6 +3540,22 @@ another TU), they can avoid this overhead with the
 On targets that support symbol aliases, the default is
 @option{-fextern-tls-init}.  On targets that do not support symbol
 aliases, the default is @option{-fno-extern-tls-init}.
+
+@opindex ffiber-protect-unwind
+@opindex fno-fiber-protect-unwind
+@item -ffiber-protect-unwind
+Protect the unwinding of a fiber against exceptions that leave a handler.
+
+The function @code{std::experimental::unwind} enters each handler
+@code{catch (...)} of the fiber, and goes on when the handler ends.  If the
+handler throws an exception that another handler of the fiber would catch, the
+program is terminated.  When the handler @code{catch (...)} is compiled with
+this option, the exception is destroyed instead, and the unwinding goes on.
+
+The option does not change what handlers do that have caught an exception.
+Programs that are compiled with it need the version of the C++ library that
+comes with this version of GCC, or a newer one.  The option is ignored with
+@option{-fgnu-tm}.
 
 @opindex ffiber-stack-size
 @item -ffiber-stack-size=@var{byte-size}
