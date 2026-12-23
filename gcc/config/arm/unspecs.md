@@ -184,6 +184,7 @@
   VUNSPEC_ALIGN8        ; 8-byte alignment version of VUNSPEC_ALIGN
   VUNSPEC_EH_RETURN     ; Use to override the return address for exception
                         ; handling.
+  VUNSPEC_FIBER_JUMP    ; Represent a jump to another fiber.
   VUNSPEC_ATOMIC_CAS	; Represent an atomic compare swap.
   VUNSPEC_ATOMIC_XCHG	; Represent an atomic exchange.
   VUNSPEC_ATOMIC_OP	; Represent an atomic operation.

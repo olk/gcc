@@ -153,6 +153,12 @@ emission of floating point pcs attributes.  */
 #define TARGET_THUMB1			(TARGET_THUMB && !arm_arch_thumb2)
 /* Arm or Thumb-2 32-bit code.  */
 #define TARGET_32BIT			(TARGET_ARM || arm_arch_thumb2)
+/* Whether the target supports __builtin_fiber_switch.  Before ARMv5T, the final
+   pass may make a call conditional, but the switch is more than one
+   instruction.  With FDPIC, the address of a function is not that of its
+   code.  */
+#define TARGET_FIBER_SWITCH \
+  (TARGET_32BIT && arm_arch5t && !TARGET_FDPIC)
 /* 32-bit Thumb-2 code.  */
 #define TARGET_THUMB2			(TARGET_THUMB && arm_arch_thumb2)
 /* Thumb-1 only.  */

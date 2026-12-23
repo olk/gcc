@@ -22611,6 +22611,58 @@ arm_emit_probe_stack_range (HOST_WIDE_INT first, HOST_WIDE_INT size,
   emit_insn (gen_blockage ());
 }
 
+/* Output the code that resumes the fiber with the state at r0.  */
+
+static void
+arm_output_fiber_resume (void)
+{
+  output_asm_insn ("ldr\t%|r7, [%|r0, #4]", nullptr);
+  output_asm_insn ("ldr\t%|r11, [%|r0, #12]", nullptr);
+  output_asm_insn ("ldr\t%|ip, [%|r0, #8]", nullptr);
+  output_asm_insn ("ldr\t%|r3, [%|r0]", nullptr);
+  /* A fiber that starts has no caller, which ends the unwinding.  */
+  output_asm_insn ("mov\t%|lr, #0", nullptr);
+  output_asm_insn ("mov\t%|sp, %|r3", nullptr);
+  output_asm_insn ("bx\t%|ip", nullptr);
+}
+
+/* Output the insn arm_fiber_switch.  */
+
+const char *
+arm_output_fiber_switch (void)
+{
+  /* The address at which this fiber continues.  Passes may duplicate the insn,
+     so the label is created here.  */
+  rtx_code_label *label = gen_label_rtx ();
+  rtx xops[1] = { label };
+
+  output_asm_insn ("adr\t%|r3, %l0", xops);
+  if (TARGET_THUMB)
+    output_asm_insn ("orr\t%|r3, %|r3, #1", nullptr);
+  output_asm_insn ("str\t%|sp, [%|r2]", nullptr);
+  output_asm_insn ("str\t%|r7, [%|r2, #4]", nullptr);
+  output_asm_insn ("str\t%|r3, [%|r2, #8]", nullptr);
+  output_asm_insn ("str\t%|r11, [%|r2, #12]", nullptr);
+  arm_output_fiber_resume ();
+  /* The result of ADR is a multiple of 4.  */
+  if (TARGET_THUMB)
+    ASM_OUTPUT_ALIGN (asm_out_file, 2);
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (label));
+  if (aarch_bti_enabled ())
+    output_asm_insn ("bti", nullptr);
+  return "";
+}
+
+/* Output the insn arm_fiber_jump.  */
+
+const char *
+arm_output_fiber_jump (void)
+{
+  arm_output_fiber_resume ();
+  return "";
+}
+
 /* Probe a range of stack addresses from REG1 to REG2 inclusive.  These are
    absolute addresses.  */
 
