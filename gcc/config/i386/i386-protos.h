@@ -249,6 +249,11 @@ extern void ix86_move_vector_high_sse_to_mmx (rtx);
 extern void ix86_split_mmx_pack (rtx[], enum rtx_code);
 extern void ix86_split_mmx_punpck (rtx[], bool);
 extern void ix86_expand_avx_vzeroupper (void);
+extern void ix86_expand_fiber_init (rtx, rtx, rtx);
+extern void ix86_expand_fiber_switch (rtx, rtx, rtx, rtx);
+extern void ix86_expand_fiber_jump (rtx, rtx);
+extern const char *ix86_output_fiber_switch (rtx *);
+extern const char *ix86_output_fiber_jump (rtx *);
 extern void ix86_expand_atomic_fetch_op_loop (rtx, rtx, rtx, enum rtx_code,
 					      bool, bool);
 extern void ix86_expand_cmpxchg_loop (rtx *, rtx, rtx, rtx, rtx, rtx,

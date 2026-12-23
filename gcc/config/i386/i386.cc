@@ -23057,6 +23057,211 @@ ix86_expand_avx_vzeroupper (void)
 }
 
 
+/* Return a register of word_mode with the value of X, a pointer in ptr_mode or
+   Pmode.  */
+
+static rtx
+ix86_fiber_pointer (rtx x)
+{
+  return force_reg (word_mode, convert_to_mode (word_mode, x, 1));
+}
+
+/* Prepare a jump to another fiber.  Copy STATE, the address of the state of the
+   fiber to resume, and VALUE, the value to pass to it, to the registers in
+   which the fiber expects them.  Set *STATE and *VALUE to these registers.  */
+
+static void
+ix86_load_fiber_registers (rtx *state, rtx *value)
+{
+  rtx state_reg = gen_rtx_REG (word_mode, TARGET_64BIT ? DI_REG : CX_REG);
+  rtx value_reg = gen_rtx_REG (word_mode, TARGET_64BIT ? SI_REG : DX_REG);
+
+  load_fiber_registers (state_reg, convert_to_mode (word_mode, *state, 1),
+			value_reg, convert_to_mode (word_mode, *value, 1));
+  *state = state_reg;
+  *value = value_reg;
+
+  /* The jump can be a call of a thunk, which needs a function without a red
+     zone.  */
+  cfun->machine->has_local_indirect_jump = true;
+}
+
+/* Expand fiber_init.  STATE is the address of the state of the fiber, STACK_TOP
+   the end of its stack and ENTRY the address of its first function.  */
+
+void
+ix86_expand_fiber_init (rtx state, rtx stack_top, rtx entry)
+{
+  state = ix86_fiber_pointer (state);
+
+  /* ENTRY is entered like a called function.  Its return address of zero ends
+     the unwinding.  */
+  rtx sp = expand_simple_binop (word_mode, PLUS,
+				ix86_fiber_pointer (stack_top),
+				GEN_INT (-UNITS_PER_WORD), NULL_RTX, 1,
+				OPTAB_DIRECT);
+  emit_move_insn (gen_rtx_MEM (word_mode, sp), const0_rtx);
+
+  emit_move_insn (fiber_state_word (state, 0), sp);
+  emit_move_insn (fiber_state_word (state, 1), const0_rtx);
+  emit_move_insn (fiber_state_word (state, 2),
+		  convert_to_mode (word_mode, entry, 1));
+}
+
+/* Expand fiber_switch.  FROM and TO are the addresses of the states of this
+   fiber and of the one to resume.  VALUE is passed to the latter, and RESULT is
+   set to the value that this fiber is passed when it is resumed.  */
+
+void
+ix86_expand_fiber_switch (rtx result, rtx from, rtx to, rtx value)
+{
+  from = ix86_fiber_pointer (from);
+  ix86_load_fiber_registers (&to, &value);
+
+  rtx pic_reg = const0_rtx;
+  if (!TARGET_64BIT && flag_pic)
+    {
+      pic_reg = pic_offset_table_rtx;
+      crtl->uses_pic_offset_table = 1;
+    }
+
+  emit_call_insn (gen_fiber_switch (word_mode, value, to, value, from,
+				    pic_reg));
+  emit_move_insn (result, gen_lowpart (GET_MODE (result), value));
+}
+
+/* Expand fiber_jump.  TO is the address of the state of the fiber to resume and
+   VALUE the value that is passed to it.  */
+
+void
+ix86_expand_fiber_jump (rtx to, rtx value)
+{
+  /* The other fiber may read what this function stored.  */
+  emit_insn (gen_blockage ());
+  ix86_load_fiber_registers (&to, &value);
+  emit_jump_insn (gen_fiber_jump (word_mode, to, value));
+}
+
+/* Output a move of SRC, a register or a word in memory, to DEST.  */
+
+static void
+ix86_output_fiber_move (rtx dest, rtx src)
+{
+  rtx xops[2] = { dest, src };
+  output_asm_insn (TARGET_64BIT
+		   ? "mov{q}\t{%1, %0|%0, %1}" : "mov{l}\t{%1, %0|%0, %1}",
+		   xops);
+}
+
+/* Output the code that resumes the fiber with the state at STATE.  SCRATCH is a
+   register that the code clobbers.  */
+
+static void
+ix86_output_fiber_resume (rtx state, rtx scratch)
+{
+  ix86_output_fiber_move (scratch, fiber_state_word (state, 2));
+  ix86_output_fiber_move (gen_rtx_REG (word_mode, BP_REG),
+			  fiber_state_word (state, 1));
+  ix86_output_fiber_move (gen_rtx_REG (word_mode, SP_REG),
+			  fiber_state_word (state, 0));
+  output_asm_insn (ix86_output_indirect_jmp (scratch), nullptr);
+}
+
+/* Output the code that changes to the shadow stack of the fiber with the state
+   at TO.  If FROM is not null, it is the address of the state of this fiber,
+   whose shadow stack is saved.  SCRATCH is a register that the code clobbers.
+
+   Word 5 of the state of a fiber is the address of the restore token on its
+   shadow stack.  */
+
+static void
+ix86_output_fiber_shadow_stack (rtx from, rtx to, rtx scratch)
+{
+  /* The system offers shadow stacks to 64-bit programs only.  */
+  if (!(flag_cf_protection & CF_RETURN) || !TARGET_64BIT || TARGET_X32)
+    return;
+
+  rtx_code_label *label = gen_label_rtx ();
+  rtx xops[2] = { scratch, label };
+
+  /* Without a shadow stack, rdsspq does not change the register.  */
+  output_asm_insn ("xor{l}\t%k0, %k0", xops);
+  output_asm_insn ("rdsspq\t%0", xops);
+  output_asm_insn ("test{q}\t%0, %0", xops);
+  output_asm_insn ("je\t%l1", xops);
+  if (from)
+    {
+      /* This is where saveprevssp puts the token.  */
+      output_asm_insn ("sub{q}\t{$8, %0|%0, 8}", xops);
+      ix86_output_fiber_move (fiber_state_word (from, 5), scratch);
+    }
+  ix86_output_fiber_move (scratch, fiber_state_word (to, 5));
+  output_asm_insn ("rstorssp\t{(%0)|QWORD PTR [%0]}", xops);
+  if (from)
+    output_asm_insn ("saveprevssp", xops);
+  else
+    {
+      /* Pop the token that refers to the shadow stack of this fiber.  */
+      output_asm_insn ("mov{l}\t{$1, %k0|%k0, 1}", xops);
+      output_asm_insn ("incsspq\t%0", xops);
+    }
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (label));
+}
+
+/* Output an insn of the pattern fiber_switch_<mode> with operands OPERANDS.  */
+
+const char *
+ix86_output_fiber_switch (rtx *operands)
+{
+  rtx state = operands[3];
+  rtx scratch = operands[5];
+
+  ix86_output_fiber_shadow_stack (state, operands[1], scratch);
+
+  /* The address at which this fiber continues.  Passes may duplicate the insn,
+     so the label is created here.  */
+  rtx_code_label *label = gen_label_rtx ();
+  rtx xops[3] = { scratch, label, operands[4] };
+  rtx resume = scratch;
+  if (TARGET_64BIT)
+    output_asm_insn ("lea{q}\t{%l1(%%rip), %0|%0, %l1[rip]}", xops);
+  else if (REG_P (operands[4]))
+    output_asm_insn ("lea{l}\t{%l1@GOTOFF(%2), %0|%0, %l1@GOTOFF[%2]}", xops);
+  else
+    resume = NULL_RTX;
+
+  ix86_output_fiber_move (fiber_state_word (state, 0),
+			  gen_rtx_REG (word_mode, SP_REG));
+  ix86_output_fiber_move (fiber_state_word (state, 1),
+			  gen_rtx_REG (word_mode, BP_REG));
+  if (resume)
+    ix86_output_fiber_move (fiber_state_word (state, 2), resume);
+  else
+    {
+      xops[0] = fiber_state_word (state, 2);
+      output_asm_insn ("mov{l}\t{$%l1, %0|%0, OFFSET FLAT:%l1}", xops);
+    }
+
+  ix86_output_fiber_resume (operands[1], scratch);
+
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (label));
+  if (flag_cf_protection & CF_BRANCH)
+    output_asm_insn (TARGET_64BIT ? "endbr64" : "endbr32", nullptr);
+  return "";
+}
+
+/* Output an insn of the pattern fiber_jump_<mode> with operands OPERANDS.  */
+
+const char *
+ix86_output_fiber_jump (rtx *operands)
+{
+  ix86_output_fiber_shadow_stack (NULL_RTX, operands[0], operands[2]);
+  ix86_output_fiber_resume (operands[0], operands[2]);
+  return "";
+}
+
 /* Implement TARGET_HARD_REGNO_CALL_PART_CLOBBERED.  The only ABI that
    saves SSE registers across calls is Win64 (thus no need to check the
    current ABI here), and with AVX enabled Win64 only guarantees that
@@ -23078,6 +23283,7 @@ ix86_hard_regno_call_part_clobbered (unsigned int abi_id, unsigned int regno,
     case ABI_DEFAULT:
     case ABI_ALTERNATE:
     case ABI_NO_CALLEE_SAVED:
+    case FIBER_SWITCH_ABI_ID:
       break;
 
     case ABI_NO_CALLER_SAVED_RETURN_VOID:

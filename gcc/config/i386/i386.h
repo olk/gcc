@@ -595,6 +595,14 @@ extern GTY(()) tree x86_mfence;
 #define TARGET_SUBTARGET32_DEFAULT 0
 #define TARGET_SUBTARGET32_ISA_DEFAULT 0
 
+/* Whether the target supports __builtin_fiber_switch.  Only ELF systems do:
+   others may keep the bounds of the stack of a thread and would have to be told
+   about the switch.  In 32-bit position-independent code, VxWorks does not
+   support the relocation for the address the fiber continues at.  */
+#define TARGET_FIBER_SWITCH \
+  (!TARGET_MACHO && !TARGET_PECOFF && !TARGET_COFF \
+   && (TARGET_64BIT || !TARGET_VXWORKS_VAROFF))
+
 /* Extra bits to force on w/ 64-bit mode.  */
 #define TARGET_SUBTARGET64_DEFAULT 0
 /* Enable MMX, SSE and SSE2 by default.  */
