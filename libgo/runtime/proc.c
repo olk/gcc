@@ -811,6 +811,8 @@ runtime_malg(bool allocatestack, bool signalstack, byte** ret_stack, uintptr* re
 		*ret_stack = __splitstack_makecontext(stacksize,
 						      (void*)(&newg->stackcontext[0]),
 						      &ss_stacksize);
+		if(*ret_stack == nil)
+			runtime_throw("runtime: cannot allocate memory for goroutine stack");
 		*ret_stacksize = (uintptr)ss_stacksize;
 		__splitstack_block_signals_context((void*)(&newg->stackcontext[0]),
 						   &dont_block_signals, nil);
