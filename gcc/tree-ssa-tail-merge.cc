@@ -1319,6 +1319,11 @@ merge_stmts_p (gimple *stmt1, gimple *stmt2)
   if (lookup_stmt_eh_lp_fn (cfun, stmt1) != lookup_stmt_eh_lp_fn (cfun, stmt2))
     return false;
 
+  /* A call that does not throw is missing in the table for the unwinder, so
+     that an exception from the other call would terminate the program.  */
+  if (stmt_could_throw_p (cfun, stmt1) != stmt_could_throw_p (cfun, stmt2))
+    return false;
+
   if (is_gimple_call (stmt1)
       && gimple_call_internal_p (stmt1))
     {
