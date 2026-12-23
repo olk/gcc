@@ -12876,6 +12876,30 @@ aarch64_start_call_args (cumulative_args_t ca_v)
     aarch64_save_zt0 ();
 }
 
+/* CALL_INSN is a call from a function that has ZA state.  Record that it uses
+   the state of ZA.  CALLEE_ISA_MODE is the ISA mode on entry to the callee.  */
+
+static void
+aarch64_add_za_call_uses (rtx_call_insn *call_insn,
+			  aarch64_isa_mode callee_isa_mode)
+{
+  /* The callee requires ZA to be active if the callee is shared-ZA,
+     otherwise it requires ZA to be dormant or off.  The state of ZA is
+     captured by a combination of SME_STATE_REGNUM, TPIDR2_SETUP_REGNUM,
+     and ZA_SAVED_REGNUM.  */
+  use_reg (&CALL_INSN_FUNCTION_USAGE (call_insn),
+	   gen_rtx_REG (DImode, SME_STATE_REGNUM));
+  use_reg (&CALL_INSN_FUNCTION_USAGE (call_insn),
+	   gen_rtx_REG (DImode, TPIDR2_SETUP_REGNUM));
+  use_reg (&CALL_INSN_FUNCTION_USAGE (call_insn),
+	   gen_rtx_REG (VNx16BImode, ZA_SAVED_REGNUM));
+
+  /* Keep the aarch64_start/end_private_za_call markers live.  */
+  if (!(callee_isa_mode & AARCH64_ISA_MODE_ZA_ON))
+    use_reg (&CALL_INSN_FUNCTION_USAGE (call_insn),
+	     gen_rtx_REG (VNx16BImode, LOWERING_REGNUM));
+}
+
 /* This function is used by the call expanders of the machine description.
    RESULT is the register in which the result is returned.  It's NULL for
    "call" and "sibcall".
@@ -13057,21 +13081,7 @@ aarch64_expand_call (rtx result, rtx mem, rtx cookie, bool sibcall)
      ZT0_REGNUM.  */
   if (TARGET_ZA)
     {
-      /* The callee requires ZA to be active if the callee is shared-ZA,
-	 otherwise it requires ZA to be dormant or off.  The state of ZA is
-	 captured by a combination of SME_STATE_REGNUM, TPIDR2_SETUP_REGNUM,
-	 and ZA_SAVED_REGNUM.  */
-      use_reg (&CALL_INSN_FUNCTION_USAGE (call_insn),
-	       gen_rtx_REG (DImode, SME_STATE_REGNUM));
-      use_reg (&CALL_INSN_FUNCTION_USAGE (call_insn),
-	       gen_rtx_REG (DImode, TPIDR2_SETUP_REGNUM));
-      use_reg (&CALL_INSN_FUNCTION_USAGE (call_insn),
-	       gen_rtx_REG (VNx16BImode, ZA_SAVED_REGNUM));
-
-      /* Keep the aarch64_start/end_private_za_call markers live.  */
-      if (!(callee_isa_mode & AARCH64_ISA_MODE_ZA_ON))
-	use_reg (&CALL_INSN_FUNCTION_USAGE (call_insn),
-		 gen_rtx_REG (VNx16BImode, LOWERING_REGNUM));
+      aarch64_add_za_call_uses (call_insn, callee_isa_mode);
 
       /* If the callee is a shared-ZA function, record whether it uses the
 	 current value of ZA and ZT0.  */
