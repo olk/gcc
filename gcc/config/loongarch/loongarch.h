@@ -856,6 +856,9 @@ typedef struct {
 #define Pmode (TARGET_64BIT ? DImode : SImode)
 #endif
 
+/* Whether the target supports __builtin_fiber_switch.  */
+#define TARGET_FIBER_SWITCH TARGET_64BIT
+
 /* Give call MEMs SImode since it is the "most permissive" mode
    for both 32-bit and 64-bit targets.  */
 

@@ -1288,6 +1288,48 @@ loongarch_output_probe_stack_range (rtx reg1, rtx reg2, rtx reg3)
   return "";
 }
 
+/* Output the code that resumes the fiber with the state at $a0.  */
+
+static void
+loongarch_output_fiber_resume (void)
+{
+  output_asm_insn ("ld.d\t$r13,$r4,16", nullptr);
+  output_asm_insn ("ld.d\t$r22,$r4,8", nullptr);
+  output_asm_insn ("ld.d\t$r3,$r4,0", nullptr);
+  /* A fiber that starts has no caller, which ends the unwinding.  */
+  output_asm_insn ("or\t$r1,$r0,$r0", nullptr);
+  output_asm_insn ("jr\t$r13", nullptr);
+}
+
+/* Output an insn of the pattern loongarch_fiber_switch<mode>.  */
+
+const char *
+loongarch_output_fiber_switch (void)
+{
+  /* The address at which this fiber continues.  Passes may duplicate the insn,
+     so the label is created here.  */
+  rtx_code_label *label = gen_label_rtx ();
+  rtx xops[1] = { label };
+
+  output_asm_insn ("la.local\t$r12,%l0", xops);
+  output_asm_insn ("st.d\t$r3,$r6,0", nullptr);
+  output_asm_insn ("st.d\t$r22,$r6,8", nullptr);
+  output_asm_insn ("st.d\t$r12,$r6,16", nullptr);
+  loongarch_output_fiber_resume ();
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (label));
+  return "";
+}
+
+/* Output an insn of the pattern loongarch_fiber_jump<mode>.  */
+
+const char *
+loongarch_output_fiber_jump (void)
+{
+  loongarch_output_fiber_resume ();
+  return "";
+}
+
 /* Return true if FUNC is a naked function.  */
 
 static bool

@@ -91,6 +91,8 @@ extern rtx loongarch_reassoc_shift_bitwise (bool is_and, rtx shamt,
 					    rtx mask, machine_mode mode);
 extern void loongarch_split_vector_move (rtx, rtx);
 extern const char *loongarch_output_move (rtx *);
+extern const char *loongarch_output_fiber_switch (void);
+extern const char *loongarch_output_fiber_jump (void);
 #ifdef RTX_CODE
 extern void loongarch_expand_scc (rtx *);
 extern void loongarch_expand_vec_cmp (rtx *);

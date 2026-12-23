@@ -90,6 +90,7 @@
 (define_c_enum "unspecv" [
   ;; Blockage and synchronisation.
   UNSPECV_BLOCKAGE
+  UNSPECV_FIBER_JUMP
   UNSPECV_DBAR
   UNSPECV_IBAR
 
@@ -122,6 +123,9 @@
 (define_constants
   [(RETURN_ADDR_REGNUM		1)
    (TP_REGNUM			2)
+   (A0_REGNUM			4)
+   (A1_REGNUM			5)
+   (A2_REGNUM			6)
    (T0_REGNUM			12)
    (T1_REGNUM			13)
    (S0_REGNUM			23)
@@ -4606,6 +4610,82 @@
   "jirl\t$r1,%1,%%pc_lo12(%2)"
   [(set_attr "jirl" "indirect")])
 
+
+;; Switching between fibers.  The state of a fiber that does not run consists
+;; of its stack pointer, its frame pointer and the address at which it
+;; continues.  A fiber that is resumed finds the address of its state in $a0 and
+;; the value that is passed to it in $a1, so that a switch can also enter a
+;; function.
+
+(define_expand "fiber_init"
+  [(match_operand:DI 0 "register_operand")
+   (match_operand:DI 1 "register_operand")
+   (match_operand:DI 2 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  emit_move_insn (fiber_state_word (operands[0], 0), operands[1]);
+  emit_move_insn (fiber_state_word (operands[0], 1), const0_rtx);
+  emit_move_insn (fiber_state_word (operands[0], 2),
+		  force_reg (DImode, operands[2]));
+  DONE;
+})
+
+(define_expand "fiber_switch"
+  [(match_operand:DI 0 "register_operand")
+   (match_operand:DI 1 "register_operand")
+   (match_operand:DI 2 "register_operand")
+   (match_operand:DI 3 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  rtx value = gen_rtx_REG (DImode, A1_REGNUM);
+  load_fiber_registers (gen_rtx_REG (DImode, A0_REGNUM), operands[2],
+			value, operands[3]);
+  emit_move_insn (gen_rtx_REG (DImode, A2_REGNUM), operands[1]);
+  emit_call_insn (gen_loongarch_fiber_switch ());
+  emit_move_insn (operands[0], value);
+  DONE;
+})
+
+;; A call to the fiber with the state at $a0, with the state of this fiber at
+;; $a2.
+(define_insn "loongarch_fiber_switch"
+  [(set (reg:DI A1_REGNUM)
+	(call (mem:SI (reg:DI A0_REGNUM)) (const_int 0)))
+   (use (reg:DI A1_REGNUM))
+   (use (reg:DI A2_REGNUM))
+   (clobber (reg:DI RETURN_ADDR_REGNUM))]
+  "TARGET_FIBER_SWITCH"
+{
+  return loongarch_output_fiber_switch ();
+}
+  [(set_attr "type" "unknown")
+   (set_attr "length" "40")])
+
+(define_expand "fiber_jump"
+  [(match_operand:DI 0 "register_operand")
+   (match_operand:DI 1 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  /* The other fiber may read what this function stored.  */
+  emit_insn (gen_blockage ());
+  load_fiber_registers (gen_rtx_REG (DImode, A0_REGNUM), operands[0],
+			gen_rtx_REG (DImode, A1_REGNUM), operands[1]);
+  emit_jump_insn (gen_loongarch_fiber_jump ());
+  DONE;
+})
+
+(define_insn "loongarch_fiber_jump"
+  [(set (pc)
+	(unspec_volatile:DI [(reg:DI A0_REGNUM) (reg:DI A1_REGNUM)]
+			   UNSPECV_FIBER_JUMP))
+   (clobber (reg:DI T1_REGNUM))
+   (clobber (reg:DI RETURN_ADDR_REGNUM))]
+  "TARGET_FIBER_SWITCH"
+{
+  return loongarch_output_fiber_jump ();
+}
+  [(set_attr "type" "unknown")
+   (set_attr "length" "20")])
 
 ;; Call subroutine returning any type.
 (define_expand "untyped_call"
