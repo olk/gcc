@@ -5708,6 +5708,54 @@ output_probe_stack_range (rtx reg1, rtx reg2)
   return "";
 }
 
+/* Output the code that resumes the fiber with the state at %o0.  */
+
+static void
+sparc_output_fiber_resume (void)
+{
+  /* The windows of the callers belong to the stack that is left.  */
+  output_asm_insn ("flushw", nullptr);
+  output_asm_insn ("ldx\t[%%o0+16], %%g1", nullptr);
+  output_asm_insn ("ldx\t[%%o0+8], %%fp", nullptr);
+  output_asm_insn ("ldx\t[%%o0+24], %%i7", nullptr);
+  output_asm_insn ("ldx\t[%%o0], %%sp", nullptr);
+  output_asm_insn ("jmp\t%%g1", nullptr);
+  /* A function that starts returns to %o7 + 8.  Zero ends the unwinding.  */
+  output_asm_insn (" mov\t-8, %%o7", nullptr);
+}
+
+/* Output the insn sparc_fiber_switch.  */
+
+const char *
+sparc_output_fiber_switch (void)
+{
+  /* The address at which this fiber continues.  Passes may duplicate the insn,
+     so the label is created here.  */
+  rtx xops[2] = { gen_label_rtx (), gen_label_rtx () };
+
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (xops[1]));
+  output_asm_insn ("rd\t%%pc, %%g1", nullptr);
+  output_asm_insn ("add\t%%g1, %l0-%l1, %%g1", xops);
+  output_asm_insn ("stx\t%%sp, [%%o2]", nullptr);
+  output_asm_insn ("stx\t%%fp, [%%o2+8]", nullptr);
+  output_asm_insn ("stx\t%%g1, [%%o2+16]", nullptr);
+  output_asm_insn ("stx\t%%i7, [%%o2+24]", nullptr);
+  sparc_output_fiber_resume ();
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (xops[0]));
+  return "";
+}
+
+/* Output the insn sparc_fiber_jump.  */
+
+const char *
+sparc_output_fiber_jump (void)
+{
+  sparc_output_fiber_resume ();
+  return "";
+}
+
 /* Emit code to save/restore registers from LOW to HIGH at BASE+OFFSET as
    needed.  LOW is supposed to be double-word aligned for 32-bit registers.
    SAVE_P decides whether a register must be saved/restored.  ACTION_TRUE
