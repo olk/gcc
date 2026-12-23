@@ -9158,6 +9158,53 @@ alpha_expand_epilogue (void)
         }
     }
 }
+
+/* Output the code that resumes the fiber with the state at $16.  */
+
+static void
+alpha_output_fiber_resume (void)
+{
+  /* A function expects its address in $27.  */
+  output_asm_insn ("ldq $27,16($16)", nullptr);
+  output_asm_insn ("ldq $15,8($16)", nullptr);
+  output_asm_insn ("ldq $29,24($16)", nullptr);
+  output_asm_insn ("ldq $30,0($16)", nullptr);
+  /* A fiber that starts has no caller, which ends the unwinding.  */
+  output_asm_insn ("mov $31,$26", nullptr);
+  output_asm_insn ("jmp $31,($27),0", nullptr);
+}
+
+/* Output the insn alpha_fiber_switch.  */
+
+const char *
+alpha_output_fiber_switch (void)
+{
+  /* The address at which this fiber continues.  Passes may duplicate the insn,
+     so the label is created here.  */
+  rtx xops[2] = { gen_label_rtx (), gen_label_rtx () };
+
+  output_asm_insn ("br $1,%l1", xops);
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (xops[1]));
+  output_asm_insn ("lda $1,(%l0-%l1)($1)", xops);
+  output_asm_insn ("stq $30,0($18)", nullptr);
+  output_asm_insn ("stq $15,8($18)", nullptr);
+  output_asm_insn ("stq $1,16($18)", nullptr);
+  output_asm_insn ("stq $29,24($18)", nullptr);
+  alpha_output_fiber_resume ();
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (xops[0]));
+  return "";
+}
+
+/* Output the insn alpha_fiber_jump.  */
+
+const char *
+alpha_output_fiber_jump (void)
+{
+  alpha_output_fiber_resume ();
+  return "";
+}
 
 /* Output the rest of the textual info surrounding the epilogue.  */
 

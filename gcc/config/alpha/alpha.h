@@ -144,6 +144,10 @@ extern enum alpha_fp_trap_mode alpha_fptm;
 #define TARGET_ABI_OPEN_VMS	0
 #define TARGET_ABI_OSF		(!TARGET_ABI_OPEN_VMS)
 
+/* Whether the target supports __builtin_fiber_switch.  Without FP registers the
+   compiler would not save those that callers expect to be preserved.  */
+#define TARGET_FIBER_SWITCH	(TARGET_ABI_OSF && TARGET_FP)
+
 #ifndef TARGET_CAN_FAULT_IN_PROLOGUE
 #define TARGET_CAN_FAULT_IN_PROLOGUE 0
 #endif

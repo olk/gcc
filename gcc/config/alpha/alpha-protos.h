@@ -27,6 +27,8 @@ extern HOST_WIDE_INT alpha_initial_elimination_offset (unsigned int,
 						       unsigned int);
 extern void alpha_expand_prologue (void);
 extern void alpha_expand_epilogue (void);
+extern const char *alpha_output_fiber_switch (void);
+extern const char *alpha_output_fiber_jump (void);
 extern void alpha_output_filename (FILE *, const char *);
 
 extern bool alpha_legitimate_constant_p (machine_mode, rtx);
