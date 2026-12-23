@@ -23,17 +23,95 @@ a copy of the GCC Runtime Library Exception along with this program;
 see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 <http://www.gnu.org/licenses/>.  */
 
-/* This is a libgcc internal header file for functions shared between
-   generic-morestack.c and generic-morestack-thread.c.  The latter
-   file is only used when linking with the pthread library.  */
+/* This is a libgcc internal header file for functions and data shared
+   between generic-morestack.c, generic-morestack-context.c and
+   generic-morestack-thread.c.  The latter file is only used when
+   linking with the pthread library.  */
+
+#include <signal.h>
+#include <stddef.h>
+
+typedef unsigned uintptr_type __attribute__ ((mode (pointer)));
 
 /* The stack segment structure, defined in generic-morestack.c.  */
 
 struct stack_segment;
 
-/* The list of stack segments for this thread.  */
+/* This structure holds the (approximate) initial stack pointer and
+   size for the system supplied stack for a thread.  This is set when
+   the thread is created.  We also store a sigset_t here to hold the
+   signal mask while splitting the stack, since we don't want to store
+   that on the stack.  */
+
+struct initial_sp
+{
+  /* The initial stack pointer.  */
+  void *sp;
+  /* The stack length.  */
+  size_t len;
+  /* A signal mask, put here so that the thread can use it without
+     needing stack space.  */
+  sigset_t mask;
+  /* Non-zero if we should not block signals.  This is a reversed flag
+     so that the default zero value is the safe value.  The type is
+     uintptr_type because it replaced one of the void * pointers in
+     extra.  */
+  uintptr_type dont_block_signals;
+  /* Some extra space for later extensibility.  */
+  void *extra[4];
+};
+
+/* The variables of a thread, defined in generic-morestack.c.  */
 
 extern __thread struct stack_segment *__morestack_segments;
+extern __thread struct stack_segment *__morestack_current_segment;
+extern __thread struct initial_sp __morestack_initial_sp;
+
+/* The stack guard, which __morestack_get_guard and __morestack_set_guard
+   access.  This avoids the calls.  */
+
+#if defined __x86_64__ && defined __LP64__
+#define STACK_GUARD_VALUE (*(void *__seg_fs *) 0x70)
+#elif defined __x86_64__
+#define STACK_GUARD_VALUE (*(void *__seg_fs *) 0x40)
+#elif defined __i386__
+#define STACK_GUARD_VALUE (*(void *__seg_gs *) 0x30)
+#elif defined __powerpc64__
+register char *thread_pointer __asm__ ("r13");
+#define STACK_GUARD_VALUE (*(void **) (thread_pointer - 0x7040))
+#elif defined __s390x__
+#define STACK_GUARD_VALUE \
+  (*(void **) ((char *) __builtin_thread_pointer () + 0x38))
+#else
+#error "unrecognized target"
+#endif
+
+/* The offsets into the arrays used by __splitstack_getcontext and
+   __splitstack_setcontext.  */
+
+enum __splitstack_context_offsets
+{
+  MORESTACK_SEGMENTS = 0,
+  CURRENT_SEGMENT = 1,
+  CURRENT_STACK = 2,
+  STACK_GUARD = 3,
+  INITIAL_SP = 4,
+  INITIAL_SP_LEN = 5,
+  BLOCK_SIGNALS = 6,
+
+  NUMBER_OFFSETS = 10
+};
+
+/* These functions must be defined by the processor specific code.  */
+
+extern void *__morestack_get_guard (void)
+  __attribute__ ((no_split_stack, visibility ("hidden")));
+
+extern void __morestack_set_guard (void *)
+  __attribute__ ((no_split_stack, visibility ("hidden")));
+
+extern void *__morestack_make_guard (void *, size_t)
+  __attribute__ ((no_split_stack, visibility ("hidden")));
 
 /* Print the string MSG/LEN, the errno number ERR, and a newline on
    stderr, without using printf.  Then crash.  */
