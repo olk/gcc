@@ -121,6 +121,7 @@
 
   ;; Blockage and synchronization.
   UNSPECV_BLOCKAGE
+  UNSPECV_FIBER_JUMP
   UNSPECV_FENCE
   UNSPECV_FENCE_I
 
@@ -163,6 +164,7 @@
    (S1_REGNUM			9)
    (A0_REGNUM			10)
    (A1_REGNUM			11)
+   (A2_REGNUM			12)
    (S2_REGNUM			18)
    (S3_REGNUM			19)
    (S4_REGNUM			20)
@@ -4449,6 +4451,85 @@
   }
   [(set_attr "type" "call")
    (set_attr "length" "10,14,14")])
+
+;; Switching between fibers.  The state of a fiber that does not run consists
+;; of its stack pointer, its frame pointer and the address at which it
+;; continues, each in a register-sized word.  A fiber that is resumed finds the
+;; address of its state in a0 and the value that is passed to it in a1, so that
+;; a switch can also enter a function.
+
+(define_expand "fiber_init"
+  [(match_operand 0 "register_operand")
+   (match_operand 1 "register_operand")
+   (match_operand 2 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  riscv_reject_fiber ();
+  emit_move_insn (fiber_state_word (operands[0], 0), operands[1]);
+  emit_move_insn (fiber_state_word (operands[0], 1), const0_rtx);
+  emit_move_insn (fiber_state_word (operands[0], 2),
+		  force_reg (Pmode, operands[2]));
+  DONE;
+})
+
+(define_expand "fiber_switch"
+  [(match_operand 0 "register_operand")
+   (match_operand 1 "register_operand")
+   (match_operand 2 "register_operand")
+   (match_operand 3 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  riscv_reject_fiber ();
+  rtx value = gen_rtx_REG (Pmode, A1_REGNUM);
+  load_fiber_registers (gen_rtx_REG (Pmode, A0_REGNUM), operands[2],
+			value, operands[3]);
+  emit_move_insn (gen_rtx_REG (Pmode, A2_REGNUM), operands[1]);
+  emit_call_insn (gen_riscv_fiber_switch (Pmode));
+  emit_move_insn (operands[0], value);
+  DONE;
+})
+
+;; A call to the fiber with the state at a0, with the state of this fiber at
+;; a2.
+(define_insn "@riscv_fiber_switch<mode>"
+  [(set (reg:P A1_REGNUM)
+	(call (mem:SI (reg:P A0_REGNUM)) (const_int 0)))
+   (use (reg:P A1_REGNUM))
+   (use (reg:P A2_REGNUM))
+   (clobber (reg:SI RETURN_ADDR_REGNUM))]
+  "TARGET_FIBER_SWITCH"
+{
+  return riscv_output_fiber_switch ();
+}
+  [(set_attr "type" "multi")
+   (set_attr "length" "40")])
+
+(define_expand "fiber_jump"
+  [(match_operand 0 "register_operand")
+   (match_operand 1 "general_operand")]
+  "TARGET_FIBER_SWITCH"
+{
+  riscv_reject_fiber ();
+  /* The other fiber may read what this function stored.  */
+  emit_insn (gen_blockage ());
+  load_fiber_registers (gen_rtx_REG (Pmode, A0_REGNUM), operands[0],
+			gen_rtx_REG (Pmode, A1_REGNUM), operands[1]);
+  emit_jump_insn (gen_riscv_fiber_jump (Pmode));
+  DONE;
+})
+
+(define_insn "@riscv_fiber_jump<mode>"
+  [(set (pc)
+	(unspec_volatile:P [(reg:P A0_REGNUM) (reg:P A1_REGNUM)]
+			   UNSPECV_FIBER_JUMP))
+   (clobber (reg:P T2_REGNUM))
+   (clobber (reg:P RETURN_ADDR_REGNUM))]
+  "TARGET_FIBER_SWITCH"
+{
+  return riscv_output_fiber_jump ();
+}
+  [(set_attr "type" "multi")
+   (set_attr "length" "20")])
 
 ;; Call subroutine returning any type.
 

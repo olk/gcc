@@ -972,6 +972,9 @@ extern enum riscv_cc get_riscv_cc (const rtx use);
 
 #define Pmode word_mode
 
+/* Whether the target supports __builtin_fiber_switch.  */
+#define TARGET_FIBER_SWITCH 1
+
 /* Specify the machine mode that registers have.  */
 
 #define Xmode (TARGET_64BIT ? DImode : SImode)
