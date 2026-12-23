@@ -3,4 +3,5 @@
 # -fsplit-stack.
 LIB2ADD_ST += $(srcdir)/generic-morestack.c \
 	$(srcdir)/generic-morestack-context.c \
+	$(srcdir)/generic-morestack-swap.c \
 	$(srcdir)/generic-morestack-thread.c

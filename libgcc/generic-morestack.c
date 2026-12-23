@@ -231,9 +231,9 @@ struct dynamic_allocation_blocks
    written using new variable names, while still using the existing
    variables in a backward compatible manner.  Symbol versioning is
    also used, although, since these variables are only referenced by
-   code in this file, generic-morestack-context.c and
-   generic-morestack-thread.c, it is likely that simply using new names
-   will suffice.  */
+   code in this file, generic-morestack-context.c,
+   generic-morestack-swap.c and generic-morestack-thread.c, it is likely
+   that simply using new names will suffice.  */
 
 /* The first stack segment allocated for this thread.  */
 
