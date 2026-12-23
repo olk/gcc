@@ -89,6 +89,9 @@
         the Filesystem library extensions defined in the
         <filename class="headerfile">&lt;experimental/filesystem&gt;</filename>
         header,
+        the <link linkend="manual.intro.using.fibers">fibers</link> defined in
+        the <filename class="headerfile">&lt;experimental/fiber_context&gt;</filename>
+        header,
         and the Contracts extensions enabled by <literal>-fcontracts</literal>.
       </entry>
     </row>
@@ -732,6 +735,37 @@ compilation errors, but will not define anything.
 <entry><filename class="headerfile">experimental/netfwd</filename></entry>
 <entry><filename class="headerfile">experimental/socket</filename></entry>
 <entry><filename class="headerfile">experimental/timer</filename></entry>
+</row>
+</tbody>
+</tgroup>
+</table>
+
+
+<para>
+<xref linkend="table.concurrencyts_headers"/>,
+shows the additional include files for extensions for concurrency.
+They come from the Concurrency Technical Specification, ISO/IEC TS 19571,
+and from proposal P0876 for fibers.
+<filename class="headerfile">&lt;experimental/synchronized_value&gt;</filename>
+is available in C++17 and later compilation modes, and
+<filename class="headerfile">&lt;experimental/fiber_context&gt;</filename>
+in C++20 and later compilation modes for targets that support
+<link linkend="manual.intro.using.fibers">fibers</link>.
+Including these headers in earlier modes will not result in
+compilation errors, but will not define anything.
+</para>
+
+<para/>
+<table frame="all" xml:id="table.concurrencyts_headers">
+<title>Concurrency Headers</title>
+
+<tgroup cols="2" align="left" colsep="1" rowsep="1">
+<colspec colname="c1"/>
+<colspec colname="c2"/>
+<tbody>
+<row>
+<entry><filename class="headerfile">experimental/fiber_context</filename></entry>
+<entry><filename class="headerfile">experimental/synchronized_value</filename></entry>
 </row>
 </tbody>
 </tgroup>
@@ -2400,6 +2434,115 @@ gcc version 4.1.2 20070925 (Red Hat 4.1.2-33)
 
     </section>
 </section>
+
+  <section xml:id="manual.intro.using.fibers" xreflabel="Fibers"><info><title>Fibers</title></info>
+    <?dbhtml filename="using_fibers.html"?>
+
+   <para>
+     The header
+     <filename class="headerfile">&lt;experimental/fiber_context&gt;</filename>
+     defines the class
+     <classname>std::experimental::fiber_context</classname>, which follows
+     proposal P0876R24.  A fiber is a function that runs on a stack of its own.
+     It can be suspended at any point, together with the functions that it has
+     called, and it continues there when it is resumed.  There is no scheduler:
+     a fiber runs until it resumes another one.
+   </para>
+
+   <programlisting>
+#include &lt;experimental/fiber_context&gt;
+#include &lt;print&gt;
+
+using std::experimental::fiber_context;
+
+int main()
+{
+  int value = 0;
+  fiber_context f([&amp;](fiber_context&amp;&amp; caller) {
+    for (value = 1; value &lt;= 3; ++value)
+      caller = std::move(caller).resume();
+    return std::move(caller);
+  });
+  while ((f = std::move(f).resume()))
+    std::println("{}", value);
+}
+   </programlisting>
+
+   <para>
+     Programs that use fibers must be linked with
+     <literal>-lstdc++exp</literal>.  The feature is experimental.  Objects of
+     this class can only be exchanged between translation units that were
+     compiled with the same release of GCC and, if they use them, with the same
+     setting of <literal>-fsplit-stack</literal>,
+     <literal>-fsanitize=address</literal> and
+     <literal>-fsanitize=thread</literal>.  Otherwise the program cannot be
+     linked.
+   </para>
+
+   <para>
+     Fibers are available for ELF systems on these processors: AArch64 (LP64),
+     Alpha, 32-bit ARM (but not Thumb-1), LoongArch (64-bit), MIPS (o32 and n64,
+     but not MIPS16 and microMIPS), PowerPC, RISC-V, S/390, SPARC (64-bit), and
+     x86 (32-bit, 64-bit and x32).  The macro
+     <code>__cpp_lib_experimental_fiber_context</code> is defined if the header
+     provides them.
+   </para>
+
+   <section xml:id="manual.intro.using.fibers.stack" xreflabel="Fiber Stacks"><info><title>Stacks</title></info>
+     <para>
+       If the program does not provide a stack, the library allocates one.  The
+       system assigns memory to it when it is used, and there is an inaccessible
+       page below it, so that an overflow ends the program.  The size depends on
+       the target, and can be set with the option
+       <literal>-ffiber-stack-size=</literal> for the constructors that are
+       called in a translation unit:
+     </para>
+     <programlisting>
+g++ -std=c++20 -ffiber-stack-size=1MiB prog.cc -lstdc++exp
+     </programlisting>
+     <para>
+       With <literal>-fsplit-stack</literal>, the stacks that the library
+       allocates grow when they are too small, and the option sets the size of
+       the first segment.  A stack that the program provides has a fixed size.
+       Signal handlers run on the stack of the fiber, unless they have been
+       installed for an alternate signal stack.
+     </para>
+   </section>
+
+   <section xml:id="manual.intro.using.fibers.properties" xreflabel="Fiber Properties"><info><title>Properties</title></info>
+     <para>
+       After a fiber has been resumed for the first time, only the same thread
+       can resume it.  Each fiber has its own handled and uncaught exceptions.
+       It shares with the other fibers of the thread the thread-local
+       variables, the signal mask, and the control settings of the
+       floating-point unit, such as the rounding mode.
+     </para>
+     <para>
+       The program ends if an exception leaves the function of a fiber, if the
+       function returns an empty object, or if an object that represents a fiber
+       is destroyed.
+     </para>
+     <para>
+       As an extension, <code>std::experimental::unwind(std::move(f))</code>
+       ends a suspended fiber without letting it continue.  This destroys the
+       objects on its stack.  Handlers for all exceptions,
+       <code>catch (...)</code>, are entered, but the unwinding goes on when they
+       end.  A handler for <classname>abi::__forced_unwind</classname> must
+       rethrow what it has caught.
+     </para>
+     <para>
+       If the program protects return addresses with a shadow stack, each fiber
+       has one.  This needs a 64-bit system on x86, and the constructor throws
+       <classname>std::system_error</classname> on the others.
+       AddressSanitizer and ThreadSanitizer support fibers.  The compiler reports
+       an error for code that switches between fibers if it is used together with
+       <literal>-fstack-limit-register</literal>,
+       <literal>-fstack-limit-symbol</literal>,
+       <literal>-fsanitize=shadow-call-stack</literal>, or with shadow stacks on
+       RISC-V.
+     </para>
+   </section>
+  </section>
 
 <!-- Section 0x : Exception policies, expectations, topics -->
 <xi:include xmlns:xi="http://www.w3.org/2001/XInclude" parse="xml" href="using_exceptions.xml">
