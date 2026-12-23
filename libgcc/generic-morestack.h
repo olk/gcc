@@ -24,9 +24,9 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 <http://www.gnu.org/licenses/>.  */
 
 /* This is a libgcc internal header file for functions and data shared
-   between generic-morestack.c, generic-morestack-context.c and
-   generic-morestack-thread.c.  The latter file is only used when
-   linking with the pthread library.  */
+   between generic-morestack.c, generic-morestack-context.c,
+   generic-morestack-swap.c and generic-morestack-thread.c.  The latter
+   file is only used when linking with the pthread library.  */
 
 #include <signal.h>
 #include <stddef.h>

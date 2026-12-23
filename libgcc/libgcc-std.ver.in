@@ -1959,4 +1959,5 @@ GCC_14.0.0 {
 GCC_17.0.0 {
   __gcc_ltoa
   __gcc_ultoa
+  __splitstack_swapcontext
 }

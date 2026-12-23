@@ -2398,6 +2398,25 @@ returns @code{NULL} if there is no memory.  The second function releases
 all segments of a stack that is not in use.
 @end deftypefn
 
+@deftypefn {Runtime Function} {void} __splitstack_getcontext (void *@var{context}[10])
+@deftypefnx {Runtime Function} {void} __splitstack_setcontext (void *@var{context}[10])
+@deftypefnx {Runtime Function} {void} __splitstack_swapcontext (void *@var{from}[10], @
+void *@var{to}[10])
+Code that changes the stack pointer to a different stack must change the
+split stack context as well.  The first function stores the context of the
+current stack in @var{context}.  The second function makes @var{context}
+the current one.  Call it immediately before changing the stack pointer.
+Do not call any other function in between, because the limit of the stack
+is already that of the other stack.
+
+The third function does both in much less time: it stores the context of
+the current stack in @var{from} and makes @var{to} the current one.  It
+is meant for executables, because it accesses thread-local variables with
+the @code{initial-exec} model.  A shared library that uses it may be
+impossible to load with @code{dlopen}.  Do not pass the context in
+@var{from} to @code{__splitstack_find_context}.
+@end deftypefn
+
 @defvar __morestack_segments
 @defvarx __morestack_current_segment
 @defvarx __morestack_initial_sp
