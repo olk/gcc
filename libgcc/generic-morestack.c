@@ -379,7 +379,7 @@ __morestack_fail (const char *msg, size_t len, int err)
 }
 
 /* Allocate a new stack segment.  FRAME_SIZE is the required frame
-   size.  */
+   size.  Return NULL if there is no memory.  */
 
 static struct stack_segment *
 allocate_segment (size_t frame_size)
@@ -412,11 +412,7 @@ allocate_segment (size_t frame_size)
   space = mmap (NULL, allocate, PROT_READ | PROT_WRITE,
 		MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
   if (space == MAP_FAILED)
-    {
-      static const char msg[] =
-	"unable to allocate additional stack space: errno ";
-      __morestack_fail (msg, sizeof msg - 1, errno);
-    }
+    return NULL;
 
   if (use_guard_page)
     {
@@ -616,6 +612,12 @@ __generic_morestack (size_t *pframe_size, void *old_stack, size_t param_size)
   if (current == NULL)
     {
       current = allocate_segment (frame_size + param_size);
+      if (current == NULL)
+	{
+	  static const char msg[] =
+	    "unable to allocate additional stack space: errno ";
+	  __morestack_fail (msg, sizeof msg - 1, errno);
+	}
       current->prev = __morestack_current_segment;
       *pp = current;
     }
@@ -1097,7 +1099,8 @@ __splitstack_setcontext (void *context[NUMBER_OFFSETS])
    via makecontext on a stack created by __splitstack_makecontext may
    not return.  Note that the returned pointer points to the lowest
    address in the stack space, and thus may not be the value to which
-   to set the stack pointer.  */
+   to set the stack pointer.  If there is no memory for the segment,
+   this returns NULL and sets *SIZE to 0.  */
 
 void *
 __splitstack_makecontext (size_t stack_size, void *context[NUMBER_OFFSETS],
@@ -1108,6 +1111,11 @@ __splitstack_makecontext (size_t stack_size, void *context[NUMBER_OFFSETS],
 
   memset (context, 0, NUMBER_OFFSETS * sizeof (void *));
   segment = allocate_segment (stack_size);
+  if (segment == NULL)
+    {
+      *size = 0;
+      return NULL;
+    }
   context[MORESTACK_SEGMENTS] = segment;
   context[CURRENT_SEGMENT] = segment;
 #ifdef __LIBGCC_STACK_GROWS_DOWNWARD__

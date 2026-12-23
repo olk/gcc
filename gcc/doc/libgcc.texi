@@ -2386,6 +2386,18 @@ thread could be looking at the stack while it is changing, and
 anything could happen.
 @end deftypefn
 
+@deftypefn {Runtime Function} {void *} __splitstack_makecontext (size_t @var{stack_size}, @
+void *@var{context}[10], size_t *@var{size})
+@deftypefnx {Runtime Function} {void} __splitstack_releasecontext @
+(void *@var{context}[10])
+When using @option{-fsplit-stack}, the first function allocates a stack
+segment of at least @var{stack_size} bytes for a coroutine and stores the
+split stack context of the new stack in @var{context}.  It returns the
+lowest address of the segment and stores its size in @var{size}, or
+returns @code{NULL} if there is no memory.  The second function releases
+all segments of a stack that is not in use.
+@end deftypefn
+
 @defvar __morestack_segments
 @defvarx __morestack_current_segment
 @defvarx __morestack_initial_sp
