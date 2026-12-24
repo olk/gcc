@@ -242,6 +242,29 @@ __morestack_non_split:
 	je	2f
 #endif
 
+#if defined __SHSTK__ && defined __CET__ && (__CET__ & 2) != 0
+	# With a shadow stack, we cannot change our return address.  Pop
+	# it from both stacks, and jump to our caller instead.  We do not
+	# need the size of the parameters in %r11 any more.  The 32-bit
+	# code does not do this, because Linux does not support shadow
+	# stacks for 32-bit programs.
+	xorl	%r11d,%r11d
+	rdsspq	%r11			# No change without a shadow stack.
+	testq	%r11,%r11
+	je	3f
+	movl	$1,%r11d
+	incsspq	%r11
+	.cfi_remember_state
+	popq	%rax			# Restore register.
+	.cfi_adjust_cfa_offset -8	# Adjust for popped register.
+	popq	%r11
+	.cfi_adjust_cfa_offset -8	# Adjust for popped return address.
+	incq	%r11			# Skip ret instruction in caller.
+	jmp	*%r11
+	.cfi_restore_state
+3:
+#endif
+
 	# This breaks call/return prediction, as described above.
 	incq	8(%rsp)			# Increment the return address.
 
