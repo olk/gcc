@@ -24,10 +24,13 @@
 # <http://www.gnu.org/licenses/>.
 
 # Excess space needed to call ld.so resolver for lazy plt
-# resolution, and for _Unwind_Resume, which continues on the old
-# stack when an exception has left the new one.  Go uses sigaltstack
-# so this doesn't need to also cover signal frame size.
-#define BACKOFF 0x1800
+# resolution, and for the C++ runtime, which has no split stacks: a
+# function can throw an exception close to the end of its stack, and
+# GNU ld does not give it more.  The first exception of a static
+# program needs the most, about 6130 bytes with the 1024 bytes that a
+# small function may use without a check.  Go uses sigaltstack so this
+# doesn't need to also cover signal frame size.
+#define BACKOFF 0x1c00
 
 #include <auto-host.h>
 
