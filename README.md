@@ -68,6 +68,224 @@ about 4 million values each.  The source is in the directory
 libstdc++-v3/testsuite/performance/experimental/fiber_context, and the
 program prints all n from 2 to 30.
 
+Bugs of GCC that this fork fixes:
+
+These bugs are in released versions of GCC and in trunk (r17-6836).
+They are described here, because the creation of accounts for GCC's
+Bugzilla is restricted.  The first one is in the compiler.  The other
+two are in the part of libgcc that supports -fsplit-stack.
+
+- Wrong code for exception handlers, fixed by commit [9bea08544bc]
+
+  With -O2 and -Os, g++ can compile a function with several handlers so
+  that an exception terminates the program, although the caller would
+  catch it.  This happens if the destructor of an exception throws at
+  the end of a handler `catch (...)`, and another handler of the
+  function ends with the same code.
+
+  Each handler ends with a call of `__cxa_end_catch`.  g++ marks this
+  call as nothrow if the destructor of the handler's type cannot throw,
+  but it does not know the type in `catch (...)`.  The tail-merge pass
+  merges both calls without comparing this (`merge_stmts_p` in
+  gcc/tree-ssa-tail-merge.cc).  If the nothrow call remains, it has no
+  entry in the table for the unwinder, and the exception terminates the
+  program.  This could also happen when unwind() ended a fiber.
+
+  All tested versions since GCC 4.7 have this bug (4.7.4 to 16.2 and
+  trunk).  The option -fno-tree-tail-merge avoids it.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c++
+  // catch.C
+  struct S
+  {
+    ~S () noexcept (false) { throw 1; }
+  };
+
+  __attribute__((noipa)) void
+  f (int i)
+  {
+    if (i == 0)
+      throw S ();
+  }
+
+  __attribute__((noipa)) void
+  g ()
+  {
+    try { f (0); }
+    catch (long) { f (1); }
+    catch (...) { f (2); }
+    f (3);
+  }
+
+  int
+  main ()
+  {
+    try { g (); }
+    catch (int) { return 0; }
+    __builtin_abort ();
+  }
+  ```
+
+  ```
+  $ g++ -std=c++11 -O2 catch.C
+  $ ./a.out
+  terminate called after throwing an instance of 'int'
+  Aborted (core dumped)
+  ```
+
+  </details>
+
+- Crash on i386, fixed by commit [6f1cda6cab5]
+
+  A 32-bit program can crash if a function in a shared library needs
+  more stack and the current stack segment is almost used up.  The
+  function `__morestack` then allocates a new segment, while it runs on
+  the rest of the old one.  libgcc reserves 1024 bytes for this (BACKOFF
+  in libgcc/config/i386/morestack.S), which is not enough with a new
+  glibc.
+
+  In a shared library, `__morestack` calls `___tls_get_addr` for its
+  thread-local variables.  Since glibc 2.42, this function saves the
+  vector registers on the stack ([glibc bug 32996]).  On a CPU with AVX,
+  they take 832 bytes, and `__morestack` needs a reserve of at least
+  1340 bytes in total.  The fix enlarges it to 2560 bytes.
+
+  All tested versions crash with glibc 2.44 (GCC 13.5 to 16.2 and trunk)
+  and with the glibc 2.41 of Debian 13, which contains the same change
+  (GCC 12.4 to 14.2).  With glibc 2.35 and 2.36, the test passes.  Go
+  programs are affected, too: go.test/test/stack.go from the testsuite
+  of GCC crashes with -m32 in almost every run.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* t.c */
+  #ifdef LIB
+
+  __attribute__((noipa)) void
+  g (void)
+  {
+    char buf[2000];
+    asm volatile ("" : : "r" (buf) : "memory");
+  }
+
+  #else
+
+  void g (void);
+  void (*volatile p) (void) = g;
+
+  /* Use up the current stack segment, then call p.  */
+  __attribute__((noipa)) void
+  f (void)
+  {
+    char buf[200];
+    char *guard;
+    asm volatile ("movl %%gs:0x30, %0" : "=r" (guard) : "r" (buf) : "memory");
+    if (buf < guard)
+      p ();
+    else
+      f ();
+    asm volatile ("" : : "r" (buf) : "memory");
+  }
+
+  /* Leave the initial stack, which is larger than libgcc knows.  */
+  __attribute__((noipa)) void
+  h (void)
+  {
+    char buf[32000];
+    asm volatile ("" : : "r" (buf) : "memory");
+    f ();
+    asm volatile ("" : : "r" (buf) : "memory");
+  }
+
+  int
+  main (void)
+  {
+    h ();
+  }
+
+  #endif
+  ```
+
+  ```
+  $ gcc -m32 -O2 -fsplit-stack -fPIC -shared -DLIB t.c -o libt.so
+  $ gcc -m32 -O2 -fsplit-stack t.c ./libt.so -o t
+  $ ./t
+  Segmentation fault (core dumped)
+  ```
+
+  </details>
+
+- Leaked guard pages, fixed by commit [ee93b47c4b1]
+
+  If the environment variable SPLIT_STACK_GUARD is set, libgcc adds an
+  inaccessible guard page to each stack segment.  When it releases the
+  segment, `__morestack_release_segments` in libgcc/generic-morestack.c
+  does not unmap this page.  This also happens when a thread ends.  A
+  program that releases many segments cannot allocate more stack at some
+  point, and it ends with the message "unable to allocate additional
+  stack space: errno 12".
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).  The
+  code has been like this since -fsplit-stack was added in GCC 4.6.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* guard.c */
+  #include <stdio.h>
+
+  void *__splitstack_makecontext (size_t, void *[10], size_t *);
+  void __splitstack_releasecontext (void *[10]);
+
+  static int
+  mappings (void)
+  {
+    int c, n = 0;
+    FILE *f = fopen ("/proc/self/maps", "r");
+    while ((c = getc (f)) != EOF)
+      n += c == '\n';
+    fclose (f);
+    return n;
+  }
+
+  int
+  main (void)
+  {
+    void *context[10];
+    size_t size;
+    int before = mappings ();
+    for (int i = 0; i < 1000; i++)
+      {
+        __splitstack_makecontext (65536, context, &size);
+        __splitstack_releasecontext (context);
+      }
+    int after = mappings ();
+    printf ("%d mappings before, %d after\n", before, after);
+    return after - before >= 1000;
+  }
+  ```
+
+  ```
+  $ gcc -O2 guard.c
+  $ ./a.out
+  31 mappings before, 31 after
+  $ SPLIT_STACK_GUARD=1 ./a.out
+  31 mappings before, 1031 after
+  ```
+
+  </details>
+
+[9bea08544bc]: https://github.com/olk/gcc/commit/9bea08544bc7029e8505c1a34b05c59302f1eb5a
+[6f1cda6cab5]: https://github.com/olk/gcc/commit/6f1cda6cab50bde5c7df21a8c473d0c41e546c93
+[ee93b47c4b1]: https://github.com/olk/gcc/commit/ee93b47c4b139427711bf9a09985c96eb56e24d5
+[glibc bug 32996]: https://sourceware.org/bugzilla/show_bug.cgi?id=32996
+
 ----------------------------------------------------------------------
 
 This directory contains the GNU Compiler Collection (GCC).
