@@ -151,7 +151,9 @@ two are in the part of libgcc that supports -fsplit-stack.
   thread-local variables.  Since glibc 2.42, this function saves the
   vector registers on the stack ([glibc bug 32996]).  On a CPU with AVX,
   they take 832 bytes, and `__morestack` needs a reserve of at least
-  1340 bytes in total.  The fix enlarges it to 2560 bytes.
+  1340 bytes in total.  The fix enlarges it to 2560 bytes.  A later
+  commit ([2fe76d65aff]) enlarges it to 3584 bytes, because an exception
+  thrown close to the end of a segment can need 3000 bytes.
 
   All tested versions crash with glibc 2.44 (GCC 13.5 to 16.2 and trunk)
   and with the glibc 2.41 of Debian 13, which contains the same change
@@ -283,6 +285,7 @@ two are in the part of libgcc that supports -fsplit-stack.
 
 [c563d30ef49]: https://github.com/olk/gcc/commit/c563d30ef4955fe60ccd13f40c2a0d154072ffbc
 [1d7f3f8b5d9]: https://github.com/olk/gcc/commit/1d7f3f8b5d932c90434a3013bc03ff67be93ad67
+[2fe76d65aff]: https://github.com/olk/gcc/commit/2fe76d65aff20414c0b27ce3dd66ec9278c2ae2b
 [02f8189a84f]: https://github.com/olk/gcc/commit/02f8189a84f4870b30aaf69f6579369d62414eb5
 [glibc bug 32996]: https://sourceware.org/bugzilla/show_bug.cgi?id=32996
 
