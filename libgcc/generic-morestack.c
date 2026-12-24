@@ -786,7 +786,7 @@ __generic_findstack (void *stack)
   for (pss = __morestack_current_segment; pss != NULL; pss = pss->prev)
     {
       if ((char *) pss < (char *) stack
-	  && (char *) pss + pss->size > (char *) stack)
+	  && (char *) (pss + 1) + pss->size > (char *) stack)
 	{
 	  __morestack_current_segment = pss;
 #ifdef __LIBGCC_STACK_GROWS_DOWNWARD__
