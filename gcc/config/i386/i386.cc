@@ -11538,6 +11538,12 @@ ix86_expand_split_stack_prologue (void)
   /* The arguments that the function pushes are not part of the frame.  */
   allocate += ix86_pushed_args_size ();
 
+  /* If the function realigns the stack, it can lose nearly as many bytes
+     as the new alignment has.  Adding all of them covers the second copy
+     of the return address, too.  */
+  if (crtl->stack_realign_needed)
+    allocate += crtl->stack_alignment_needed / BITS_PER_UNIT;
+
   /* This is the label we will branch to if we have enough stack
      space.  We expect the basic block reordering pass to reverse this
      branch if optimizing, so that we branch in the unlikely case.  */
