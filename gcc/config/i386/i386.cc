@@ -8392,9 +8392,12 @@ find_drap_reg (void)
   if (TARGET_64BIT)
     {
       /* In preserve_none functions, any register can be used for DRAP,
-	 except AX, R12–R15, DI, SI (argument registers), SP, and BP.  */
+	 except AX, R12–R15, DI, SI (argument registers), SP, and BP.  In
+	 a variadic function, the split stack prologue passes the address
+	 of the arguments in R11.  */
       if (cfun->machine->call_saved_registers == TYPE_PRESERVE_NONE)
-	return R11_REG;
+	return (cfun->machine->split_stack_varargs_pointer != NULL_RTX
+		? R9_REG : R11_REG);
 
       /* Use R13 for nested function or function need static chain.
 	 Since function with tail call may use any caller-saved
@@ -8413,12 +8416,14 @@ find_drap_reg (void)
       /* Use DI for nested function or function need static chain.
 	 Since function with tail call may use any caller-saved
 	 registers in epilogue, DRAP must not use caller-saved
-	 register in such case.  */
+	 register in such case.  In a variadic function, the split
+	 stack prologue passes the address of the arguments in CX.  */
       if (DECL_STATIC_CHAIN (decl)
 	  || (cfun->machine->call_saved_registers
 	      == TYPE_NO_CALLER_SAVED_REGISTERS)
 	  || crtl->tail_call_emit
-	  || crtl->calls_eh_return)
+	  || crtl->calls_eh_return
+	  || cfun->machine->split_stack_varargs_pointer != NULL_RTX)
 	return DI_REG;
 
       /* Reuse static chain register if it isn't used for parameter
