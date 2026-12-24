@@ -77,6 +77,8 @@
 # enough for the dynamic loader to find a symbol and for a signal
 # handler to run.  It also has to be enough for _Unwind_Resume, which
 # continues on the old stack when an exception has left the new one.
+# In 32-bit shared libraries, __morestack calls ___tls_get_addr, which
+# saves all vector registers on the stack since glibc 2.42.
 
 #ifndef __x86_64__
 #define BACKOFF (2560)
