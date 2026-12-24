@@ -155,6 +155,15 @@ __morestack_non_split:
 	addl	$2,%eax
 1:	inc	%eax
 
+	# With -fcf-protection=branch, the next instruction is ENDBR32.
+	# Skip it.  Compare it in two parts, because the code of this
+	# function should not contain the bytes of an ENDBR32 instruction.
+	cmpw	$0x0ff3,(%eax)
+	jne	4f
+	cmpw	$0xfb1e,2(%eax)
+	jne	4f
+	addl	$4,%eax
+4:
 	# If the instruction that we return to is
 	#   leal  20(%ebp),{%eax,%ecx,%edx}
 	# then we have been called by a varargs function that expects
@@ -220,8 +229,18 @@ __morestack_non_split:
 	# full stack split routine.  FIXME: This is fragile.
 	movq	8(%rsp),%rax
 	incq	%rax			# Skip ret instruction in caller.
+	cmpw	$0x0ff3,(%rax)		# Skip ENDBR64, as described above.
+	jne	1f
+	cmpw	$0xfa1e,2(%rax)
+	jne	1f
+	addq	$4,%rax
+1:
 	cmpl	$0x185d8d4c,(%rax)
 	je	2f
+#ifndef __LP64__
+	cmpl	$0x185d8d44,(%rax)	# leal, if pointers have 32 bits.
+	je	2f
+#endif
 
 	# This breaks call/return prediction, as described above.
 	incq	8(%rsp)			# Increment the return address.
