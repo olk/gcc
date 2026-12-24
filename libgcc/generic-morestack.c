@@ -340,9 +340,9 @@ __morestack_fail (const char *msg, size_t len, int err)
 static struct stack_segment *
 allocate_segment (size_t frame_size)
 {
-  unsigned int pagesize;
-  unsigned int overhead;
-  unsigned int allocate;
+  size_t pagesize;
+  size_t overhead;
+  size_t allocate;
   void *space;
   struct stack_segment *pss;
 
@@ -353,7 +353,7 @@ allocate_segment (size_t frame_size)
   if (allocate < MINSIGSTKSZ)
     allocate = ((MINSIGSTKSZ + overhead + pagesize - 1)
 		& ~ (pagesize - 1));
-  if (allocate < frame_size)
+  if (allocate < frame_size + overhead)
     allocate = ((frame_size + overhead + pagesize - 1)
 		& ~ (pagesize - 1));
 
@@ -446,7 +446,7 @@ __morestack_release_segments (struct stack_segment **pp, int free_dynamic)
     {
       struct stack_segment *next;
       void *space;
-      unsigned int allocate;
+      size_t allocate;
 
       next = pss->next;
 
@@ -556,10 +556,13 @@ __generic_morestack (size_t *pframe_size, void *old_stack, size_t param_size)
   size_t i;
   size_t aligned;
 
+  /* Align the returned stack to a 32-byte boundary.  */
+  aligned = (param_size + 31) & ~ (size_t) 31;
+
   current = __morestack_current_segment;
 
   pp = current != NULL ? &current->next : &__morestack_segments;
-  if (*pp != NULL && (*pp)->size < frame_size + param_size)
+  if (*pp != NULL && (*pp)->size < frame_size + aligned)
     dynamic = __morestack_release_segments (pp, 0);
   else
     dynamic = NULL;
@@ -567,7 +570,7 @@ __generic_morestack (size_t *pframe_size, void *old_stack, size_t param_size)
 
   if (current == NULL)
     {
-      current = allocate_segment (frame_size + param_size);
+      current = allocate_segment (frame_size + aligned);
       if (current == NULL)
 	{
 	  static const char msg[] =
@@ -590,10 +593,7 @@ __generic_morestack (size_t *pframe_size, void *old_stack, size_t param_size)
 	merge_dynamic_blocks (dynamic, current->free_dynamic_allocation);
     }
 
-  *pframe_size = current->size - param_size;
-
-  /* Align the returned stack to a 32-byte boundary.  */
-  aligned = (param_size + 31) & ~ (size_t) 31;
+  *pframe_size = current->size - aligned;
 
 #ifdef __LIBGCC_STACK_GROWS_DOWNWARD__
   {
