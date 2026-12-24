@@ -11490,6 +11490,29 @@ ix86_split_stack_guard (void)
   return r;
 }
 
+/* Return the size of the largest block of arguments that the current
+   function pushes on the stack.  This is 0 if the frame already contains
+   the space for the arguments.  All calls must have been expanded.  */
+
+HOST_WIDE_INT
+ix86_pushed_args_size (void)
+{
+  HOST_WIDE_INT max_size = 0;
+
+  /* The caller is usually generating a new sequence of insns.  */
+  push_topmost_sequence ();
+  for (rtx_insn *insn = get_insns (); insn; insn = NEXT_INSN (insn))
+    if (INSN_P (insn))
+      if (rtx note = find_reg_note (insn, REG_ARGS_SIZE, NULL_RTX))
+	{
+	  HOST_WIDE_INT size = get_args_size (note);
+	  max_size = MAX (max_size, size);
+	}
+  pop_topmost_sequence ();
+
+  return max_size;
+}
+
 /* Handle -fsplit-stack.  These are the first instructions in the
    function, even before the regular prologue.  */
 
@@ -11511,6 +11534,9 @@ ix86_expand_split_stack_prologue (void)
   ix86_finalize_stack_frame_flags ();
   struct ix86_frame &frame = cfun->machine->frame;
   allocate = frame.stack_pointer_offset - INCOMING_FRAME_SP_OFFSET;
+
+  /* The arguments that the function pushes are not part of the frame.  */
+  allocate += ix86_pushed_args_size ();
 
   /* This is the label we will branch to if we have enough stack
      space.  We expect the basic block reordering pass to reverse this
