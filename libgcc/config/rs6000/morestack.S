@@ -41,10 +41,12 @@
 #define NEWSTACKSIZE_SAVE	-MORESTACK_FRAMESIZE+PARAMS+88
 
 # Excess space needed to call ld.so resolver for lazy plt
-# resolution, and for _Unwind_Resume, which continues on the old
-# stack when an exception has left the new one.  Go uses sigaltstack
-# so this doesn't need to also cover signal frame size.
-#define BACKOFF 7168
+# resolution, and for the C++ runtime, which has no split stacks: a
+# function can throw an exception close to the end of its stack, and
+# GNU ld does not give it more.  Rethrowing an exception needs the
+# most, about 9700 bytes.  Go uses sigaltstack so this doesn't need to
+# also cover signal frame size.
+#define BACKOFF 11264
 # Large excess allocated when calling non-split-stack code.
 #define NON_SPLIT_STACK 0x100000
 
