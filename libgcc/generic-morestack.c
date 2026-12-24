@@ -787,14 +787,26 @@ __generic_findstack (void *stack)
     {
       if ((char *) pss < (char *) stack
 	  && (char *) (pss + 1) + pss->size > (char *) stack)
-	{
-	  __morestack_current_segment = pss;
+	break;
+    }
+
+  /* If STACK is not in a segment, it is on the original stack, or on a
+     stack that we know nothing about, like the alternate stack of a
+     signal handler.  The current segment is the one that the exception
+     leaves.  Move back to the previous one, just as
+     __generic_releasestack does.  */
+  if (pss == NULL && __morestack_current_segment != NULL)
+    pss = __morestack_current_segment->prev;
+
+  __morestack_current_segment = pss;
+
+  if (pss != NULL)
+    {
 #ifdef __LIBGCC_STACK_GROWS_DOWNWARD__
-	  return (char *) stack - (char *) (pss + 1);
+      return (char *) stack - (char *) (pss + 1);
 #else
-	  return (char *) (pss + 1) + pss->size - (char *) stack;
+      return (char *) (pss + 1) + pss->size - (char *) stack;
 #endif
-	}
     }
 
   /* We have popped back to the original stack.  */
