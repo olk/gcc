@@ -18353,7 +18353,15 @@ including library code, with @option{-fsplit-stack} is not an option,
 then the linker can fix up these calls so that the code compiled
 without @option{-fsplit-stack} always has a large stack.  Support for
 this is implemented in the gold linker in GNU Binutils release 2.21
-and later.
+and later.  The linker reports an error if such a function starts with
+an @code{ENDBR} instruction, as with @option{-fcf-protection=branch} and
+@option{-fcf-protection=full} on x86.
+
+If the program runs with a shadow stack (see @option{-fcf-protection}),
+only the normal stack grows, so a small stack still limits the number of
+nested calls.  The shadow stack of a thread is as large as the stack with
+which the thread was created.  For a context of @code{makecontext}, the
+GNU C library only uses about 1/32 of the size of the stack.
 
 @opindex fstrub=disable
 @item -fstrub=disable

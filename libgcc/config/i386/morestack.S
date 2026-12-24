@@ -482,6 +482,7 @@ __morestack:
 
 .L1:
 	.cfi_restore_state
+	_CET_ENDBR
 	subl	$16,%esp		# Maintain 16 byte alignment.
 	movl	%eax,4(%esp)		# Save exception header.
 	movl	%ebp,(%esp)		# Stack pointer after resume.
@@ -656,6 +657,19 @@ __morestack:
 
 .L1:
 	.cfi_restore_state
+	_CET_ENDBR
+#if defined __SHSTK__ && defined __CET__ && (__CET__ & 2) != 0
+	# The unwinder skips our return address, as described above, so
+	# it does not count it either when it pops the return addresses
+	# from the shadow stack.  Pop it here.
+	xorl	%ecx,%ecx
+	rdsspq	%rcx			# No change without a shadow stack.
+	testq	%rcx,%rcx
+	je	1f
+	movl	$1,%ecx
+	incsspq	%rcx
+1:
+#endif
 	subq	$16,%rsp		# Maintain 16 byte alignment.
 	movq	%rax,(%rsp)		# Save exception header.
 	movq	%rbp,%rdi		# Stack pointer after resume.
