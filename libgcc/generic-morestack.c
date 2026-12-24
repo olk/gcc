@@ -559,7 +559,7 @@ __generic_morestack (size_t *pframe_size, void *old_stack, size_t param_size)
   current = __morestack_current_segment;
 
   pp = current != NULL ? &current->next : &__morestack_segments;
-  if (*pp != NULL && (*pp)->size < frame_size)
+  if (*pp != NULL && (*pp)->size < frame_size + param_size)
     dynamic = __morestack_release_segments (pp, 0);
   else
     dynamic = NULL;
