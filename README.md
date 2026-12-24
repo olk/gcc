@@ -72,8 +72,8 @@ Bugs of GCC that this fork fixes:
 
 These bugs are in released versions of GCC and in trunk (r17-6836).
 They are described here, because the creation of accounts for GCC's
-Bugzilla is restricted.  The first one is in the compiler.  The other
-two are in the part of libgcc that supports -fsplit-stack.
+Bugzilla is restricted.  The first four are in the compiler.  The other
+four are in the part of libgcc that supports -fsplit-stack.
 
 - Wrong code for exception handlers, fixed by commit [c563d30ef49]
 
@@ -133,6 +133,175 @@ two are in the part of libgcc that supports -fsplit-stack.
   $ g++ -std=c++11 -O2 catch.C
   $ ./a.out
   terminate called after throwing an instance of 'int'
+  Aborted (core dumped)
+  ```
+
+  </details>
+
+- Overflow by large arguments, fixed by commit [b7660453842]
+
+  With -fsplit-stack on x86, a function that passes a large structure
+  by value can write beyond the end of its stack segment.
+
+  At its start, the function checks whether the current segment has
+  enough space.  It only counts its frame, but not the arguments that it
+  pushes for its calls (`ix86_expand_split_stack_prologue` in
+  gcc/config/i386/i386.cc).  The same happens with alloca, which does
+  not leave enough space for the arguments of the next call
+  (`split_stack_space_check` in gcc/config/i386/i386.md).
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).  The
+  option -maccumulate-outgoing-args avoids it.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* args.c */
+  struct args
+  {
+    char buf[50000];
+  } a;
+
+  __attribute__((noipa)) void
+  f (struct args b)
+  {
+    asm volatile ("" : : "r" (&b) : "memory");
+  }
+
+  /* Only the argument of f needs much stack.  */
+  __attribute__((noipa)) void
+  g (void)
+  {
+    f (a);
+  }
+
+  /* Run g on a new stack segment.  */
+  __attribute__((noipa)) void
+  h (void)
+  {
+    char buf[20000];
+    asm volatile ("" : : "r" (buf) : "memory");
+    g ();
+    asm volatile ("" : : "r" (buf) : "memory");
+  }
+
+  int
+  main (void)
+  {
+    h ();
+  }
+  ```
+
+  ```
+  $ gcc -fsplit-stack args.c
+  $ ./a.out
+  Segmentation fault (core dumped)
+  ```
+
+  </details>
+
+- Overflow by aligned variables, fixed by commit [5eb75994e66]
+
+  The stack check of -fsplit-stack on x86 can also be too small if a
+  variable needs a larger alignment than the stack has.  The function
+  then clears the low bits of the stack pointer, which can take almost
+  as many bytes as the alignment has.  If the function also passes
+  arguments on the stack or uses alloca, the check does not count these
+  bytes.
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).  With
+  small alignments, such as the 32 or 64 bytes of vectors, the reserve
+  at the end of each segment hides it.  With 4096 bytes, a program can
+  crash.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* align.c */
+  __attribute__((noipa)) void
+  use (char *p, int a, int b, int c, int d, int e, int f)
+  {
+    *p = a + b + c + d + e + f;
+  }
+
+  /* The last argument of the call is passed on the stack.  */
+  __attribute__((noipa)) void
+  g (void)
+  {
+    char buf[64] __attribute__((aligned (1 << 20)));
+    use (buf, 1, 2, 3, 4, 5, 6);
+  }
+
+  int
+  main (void)
+  {
+    g ();
+  }
+  ```
+
+  ```
+  $ gcc -fsplit-stack align.c
+  $ ./a.out
+  Segmentation fault (core dumped)
+  ```
+
+  </details>
+
+- Wrong variadic arguments on i386, fixed by commit [e7a029f3489]
+
+  With -fsplit-stack, a 32-bit variadic function can read wrong
+  arguments.  This happens if it runs on a new stack segment, if one of
+  its variables needs a larger alignment than the stack has, and if it
+  passes arguments on the stack.
+
+  The variadic arguments stay on the old segment, and the function gets
+  their address in the register ECX.  When it aligns the stack, it uses
+  the same register for the address of the arguments that were copied to
+  the new segment (`find_drap_reg` in gcc/config/i386/i386.cc).
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).  In
+  64-bit code, it only affects functions with the attribute
+  preserve_none, which is new in GCC 16.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* va.c */
+  #include <stdarg.h>
+
+  __attribute__((noipa)) void
+  use (char *p)
+  {
+    *p = 0;
+  }
+
+  /* The buffer needs a new stack segment and a larger alignment.  */
+  __attribute__((noipa)) int
+  f (int n, ...)
+  {
+    char buf[20000] __attribute__((aligned (64)));
+    va_list ap;
+    use (buf);
+    va_start (ap, n);
+    n = va_arg (ap, int);
+    va_end (ap);
+    return n;
+  }
+
+  int
+  main (void)
+  {
+    if (f (0, 1) != 1)
+      __builtin_abort ();
+  }
+  ```
+
+  ```
+  $ gcc -m32 -fsplit-stack va.c
+  $ ./a.out
   Aborted (core dumped)
   ```
 
@@ -283,10 +452,135 @@ two are in the part of libgcc that supports -fsplit-stack.
 
   </details>
 
+- Wrong arguments with -fcf-protection, fixed by commit [d9f35ed7eb1]
+
+  With -fsplit-stack and -fcf-protection=branch, a variadic function can
+  read wrong arguments.  This happens if it calls code that was compiled
+  without -fsplit-stack, such as the C library, and if the program is
+  linked with gold or lld.
+
+  These linkers let the function call `__morestack_non_split` instead of
+  `__morestack`.  If there is enough space, `__morestack_non_split`
+  returns without a new segment.  It must not do so in variadic
+  functions.  It recognizes them by the instruction after the call
+  (libgcc/config/i386/morestack.S), but -fcf-protection=branch puts an
+  ENDBR instruction in front of it.  On x32, this happens even without
+  this option, because the instruction has another encoding there.
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).  In
+  Ubuntu 22.04, GCC enables the option by default.  The functions of the
+  test program are static, because gold and lld reject such functions if
+  they start with an ENDBR instruction.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* cet.c */
+  #include <stdarg.h>
+  #include <stdio.h>
+
+  __attribute__((noipa)) static void
+  f (int n, ...)
+  {
+    va_list ap;
+    va_start (ap, n);
+    while (n-- > 0)
+      printf ("%d ", va_arg (ap, int));
+    va_end (ap);
+  }
+
+  /* Run f on a new stack segment.  */
+  __attribute__((noipa)) static void
+  g (void)
+  {
+    char buf[20000];
+    sprintf (buf, "arguments:");
+    puts (buf);
+    f (8, 1, 2, 3, 4, 5, 6, 7, 8);
+  }
+
+  int
+  main (void)
+  {
+    g ();
+  }
+  ```
+
+  ```
+  $ gcc -O2 -fsplit-stack -fcf-protection=branch -fuse-ld=gold cet.c
+  $ ./a.out
+  arguments:
+  1 2 3 4 5 0 -2015139967 -2012447520
+  ```
+
+  </details>
+
+- Stack segments smaller than requested, fixed by commit [7a89d0206ef]
+
+  `__splitstack_makecontext` can return a smaller stack than the program
+  requests, and a function with -fsplit-stack can get less stack than it
+  needs.
+
+  There are two causes in `allocate_segment` in
+  libgcc/generic-morestack.c.  If the requested size is just below the
+  smallest size of a segment, the function does not count the header of
+  the segment, so that up to 56 bytes are missing.  It also calculates
+  with 32-bit numbers.  If a program requests 4 GiB or more, the segment
+  is much too small, and a function with such a frame crashes.
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* size.c */
+  #include <stdio.h>
+
+  void *__splitstack_makecontext (size_t, void *[10], size_t *);
+  void __splitstack_releasecontext (void *[10]);
+
+  static int
+  test (size_t requested)
+  {
+    void *context[10];
+    size_t size;
+    __splitstack_makecontext (requested, context, &size);
+    __splitstack_releasecontext (context);
+    if (size < requested)
+      printf ("requested %zu bytes, got %zu\n", requested, size);
+    return size < requested;
+  }
+
+  int
+  main (void)
+  {
+    size_t n = 1;
+    while (n < 100000 && !test (n))
+      n++;
+    return test ((size_t) 5 << 30) || n < 100000;
+  }
+  ```
+
+  ```
+  $ gcc -O2 size.c
+  $ ./a.out
+  requested 12233 bytes, got 12232
+  requested 5368709120 bytes, got 1073745864
+  ```
+
+  </details>
+
 [c563d30ef49]: https://github.com/olk/gcc/commit/c563d30ef4955fe60ccd13f40c2a0d154072ffbc
+[b7660453842]: https://github.com/olk/gcc/commit/b7660453842f325e25ea9fe642d2a9a8f8dcb37b
+[5eb75994e66]: https://github.com/olk/gcc/commit/5eb75994e66bad4a03a5865682d252c50d718ff0
+[e7a029f3489]: https://github.com/olk/gcc/commit/e7a029f348950cb924c0a08f8abead74a1bcc018
 [1d7f3f8b5d9]: https://github.com/olk/gcc/commit/1d7f3f8b5d932c90434a3013bc03ff67be93ad67
 [2fe76d65aff]: https://github.com/olk/gcc/commit/2fe76d65aff20414c0b27ce3dd66ec9278c2ae2b
 [02f8189a84f]: https://github.com/olk/gcc/commit/02f8189a84f4870b30aaf69f6579369d62414eb5
+[d9f35ed7eb1]: https://github.com/olk/gcc/commit/d9f35ed7eb143b1632023c3e214a5a264d81a367
+[7a89d0206ef]: https://github.com/olk/gcc/commit/7a89d0206efeca084badc095174988d3ac782201
 [glibc bug 32996]: https://sourceware.org/bugzilla/show_bug.cgi?id=32996
 
 ----------------------------------------------------------------------
