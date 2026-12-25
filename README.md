@@ -73,7 +73,7 @@ Bugs of GCC that this fork fixes:
 These bugs are in released versions of GCC and in trunk (r17-6836).
 They are described here, because the creation of accounts for GCC's
 Bugzilla is restricted.  The first four are in the compiler.  The other
-four are in the part of libgcc that supports -fsplit-stack.
+six are in the part of libgcc that supports -fsplit-stack.
 
 - Wrong code for exception handlers, fixed by commit [9bea08544bc]
 
@@ -572,6 +572,120 @@ four are in the part of libgcc that supports -fsplit-stack.
 
   </details>
 
+- Crash with exceptions and a shadow stack, fixed by commit [0543648ea32]
+
+  A program can use a shadow stack if it is compiled with
+  -fcf-protection=return or -fcf-protection=full.  This second stack
+  only contains the return addresses, and the CPU compares them with
+  those on the normal stack.  If the program is also compiled with
+  -fsplit-stack, it crashes when an exception leaves a stack segment.
+
+  When the unwinder leaves a function, it also removes the return
+  address from the shadow stack.  It misses the one of `__morestack`,
+  because the unwind information of this function skips it
+  (libgcc/config/i386/morestack.S).  Then the addresses on both stacks
+  differ.  Since GCC 13, the unwinder notices this and aborts the
+  program.  With older versions, it crashes at a later RET instruction.
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).  So
+  far, it only affects a few programs, because glibc does not enable the
+  shadow stack unless GLIBC_TUNABLES is set as below.  It also needs a
+  64-bit program, a CPU with shadow stacks, Linux 6.6 or later, and
+  glibc 2.39 or later.  The tests ran in the emulator Bochs with Linux
+  7.3.9 and glibc 2.44.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c++
+  // throw.C
+  __attribute__((noipa)) void
+  use (char *)
+  {
+  }
+
+  // Allocate a stack segment that is larger than f needs.  It then also
+  // has enough space for throwing the exception.
+  __attribute__((noipa)) void
+  g ()
+  {
+    char buf[4000000];
+    use (buf);
+  }
+
+  // Run on the segment of g, which libgcc uses again.
+  __attribute__((noipa)) void
+  f ()
+  {
+    char buf[2000000];
+    use (buf);
+    throw 1;
+  }
+
+  int
+  main ()
+  {
+    g ();
+    try { f (); }
+    catch (int) { return 0; }
+  }
+  ```
+
+  ```
+  $ g++ -fsplit-stack -fcf-protection=return throw.C
+  $ GLIBC_TUNABLES=glibc.cpu.hwcaps=SHSTK ./a.out
+  Aborted (core dumped)
+  ```
+
+  </details>
+
+- Crash with lld and a shadow stack, fixed by commit [ca0c3bd3d85]
+
+  If a program with -fsplit-stack is linked with lld and uses a shadow
+  stack, it can crash as soon as it calls code that was compiled without
+  -fsplit-stack, such as the C library.
+
+  lld lets a function that calls such code call `__morestack_non_split`
+  instead of `__morestack`.  If there is enough space,
+  `__morestack_non_split` returns without a new segment.  It has to skip
+  the RET instruction after the call, and it does so by changing its
+  return address (libgcc/config/i386/morestack.S).  The CPU does not
+  allow this with a shadow stack.
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk, with lld
+  23.1.7).  gold uses the same function, but the programs that it links
+  run without a shadow stack.  GNU ld does not use it.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* library.c */
+  #include <unistd.h>
+
+  /* The C library is not compiled with -fsplit-stack.  */
+  __attribute__((noipa)) void
+  f (void)
+  {
+    getpid ();
+  }
+
+  int
+  main (void)
+  {
+    getpid ();
+    f ();
+  }
+  ```
+
+  ```
+  $ gcc -fsplit-stack -fcf-protection=return -fuse-ld=lld library.c
+  $ GLIBC_TUNABLES=glibc.cpu.hwcaps=SHSTK ./a.out
+  Segmentation fault (core dumped)
+  ```
+
+  </details>
+
 [9bea08544bc]: https://github.com/olk/gcc/commit/9bea08544bc7029e8505c1a34b05c59302f1eb5a
 [491db45c16a]: https://github.com/olk/gcc/commit/491db45c16a890c45ab3ff5c1379a7c72551f744
 [599c4881743]: https://github.com/olk/gcc/commit/599c48817434829ae7024378100ec1dae8c12ffd
@@ -581,6 +695,8 @@ four are in the part of libgcc that supports -fsplit-stack.
 [ee93b47c4b1]: https://github.com/olk/gcc/commit/ee93b47c4b139427711bf9a09985c96eb56e24d5
 [3874019cdfd]: https://github.com/olk/gcc/commit/3874019cdfdec6445fc3f7437ea13d0fbac96d52
 [594a936b152]: https://github.com/olk/gcc/commit/594a936b152b25636ff58b9974e63358bb38ee9e
+[0543648ea32]: https://github.com/olk/gcc/commit/0543648ea32f7c3f38c5cbb3d8d054c545f71d97
+[ca0c3bd3d85]: https://github.com/olk/gcc/commit/ca0c3bd3d8584cca34bd694b377a1cf771058ff6
 [glibc bug 32996]: https://sourceware.org/bugzilla/show_bug.cgi?id=32996
 
 ----------------------------------------------------------------------
