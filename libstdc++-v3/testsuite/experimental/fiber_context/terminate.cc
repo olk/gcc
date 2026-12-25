@@ -1,7 +1,6 @@
 // { dg-do run { target c++20 } }
 // { dg-require-effective-target fiber_switch }
-// { dg-options "-lstdc++exp" }
-// { dg-skip-if "tests the default unwind behavior" { *-*-* } { "-ffiber-protect-unwind" } { "" } }
+// { dg-options "-lstdc++exp -fno-fiber-protect-unwind" }
 // { dg-require-fork "" }
 
 // Copyright (C) 2026 Free Software Foundation, Inc.
