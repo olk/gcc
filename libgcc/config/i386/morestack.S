@@ -775,7 +775,14 @@ __morestack_large_model:
 	movq	%r10, %r11
 	andl	$0xffffffff, %r10d
 	sarq	$32, %r11
-	jmp	__morestack
+	# gold changes the stack check of a function that calls code without
+	# split stacks and expects the slow path to call __morestack_non_split,
+	# which checks for enough room and returns to the function when there
+	# is.  Do not call __morestack directly: otherwise a function that
+	# runs on a stack with a null guard, such as a user stack, gets a new
+	# segment on every call under gold.  Without gold this adds the space
+	# for non-split code when a large frame does not fit.
+	jmp	__morestack_non_split
 
 	.cfi_endproc
 #ifdef __ELF__
