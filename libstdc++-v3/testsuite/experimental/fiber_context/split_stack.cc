@@ -1,6 +1,7 @@
 // { dg-do run { target { c++20 && split_stack } } }
 // { dg-require-effective-target fiber_switch }
 // { dg-require-effective-target gold }
+// { dg-skip-if "gold does not support the large code model" { *-*-* } { "-mcmodel=large" } { "" } }
 // { dg-options "-fsplit-stack -fuse-ld=gold -ffiber-stack-size=16KiB -lstdc++exp" }
 
 // Copyright (C) 2026 Free Software Foundation, Inc.
