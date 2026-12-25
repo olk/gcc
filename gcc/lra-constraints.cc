@@ -3393,12 +3393,16 @@ process_alt_operands (int only_alternative)
 				     nop);
 			  reject += 2;
 			}
-		      else if (!prefer_memory_p)
+		      else if (!prefer_memory_p && INSN_CODE (curr_insn) < 0)
 			{
 			  /* No hard reg of the operand class can hold the
 			     operand mode, but the constraint may still permit
 			     memory (e.g. 'g').  Prefer memory for the operands
-			     before refusing.  */
+			     before refusing.  Do this for asms only.  Another
+			     alternative of a recognized insn can hold the
+			     mode, and reload pseudos do not match any
+			     alternative when memory is preferred, so that they
+			     would be reloaded again and again.  */
 			  prefer_memory_p = true;
 			  if (lra_dump_file != NULL)
 			    fprintf (lra_dump_file,
