@@ -5,6 +5,7 @@
 /* { dg-do run } */
 /* { dg-require-effective-target split_stack } */
 /* { dg-options "-O2 -fsplit-stack -fcf-protection=branch -Wl,--wrap=__morestack" } */
+/* { dg-skip-if "rejects functions with ENDBR" { *-*-* } { "-fuse-ld=gold" } { "" } } */
 
 #include <stdarg.h>
 #include <stdlib.h>

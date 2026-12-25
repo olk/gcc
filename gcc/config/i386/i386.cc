@@ -11531,6 +11531,7 @@ ix86_expand_split_stack_prologue (void)
   rtx_insn *call_insn;
   unsigned int scratch_regno = INVALID_REGNUM;
   rtx scratch_reg = NULL_RTX;
+  rtx_code_label *more_label = NULL;
   rtx_code_label *varargs_label = NULL;
   rtx fn;
 
@@ -11573,6 +11574,23 @@ ix86_expand_split_stack_prologue (void)
     {
       rtx offset;
 
+      /* The linker changes the check in functions that call code without
+	 split stacks.  gold only recognizes a check that starts with a
+	 comparison of the stack pointer, or with an addition to %ecx,
+	 %edx, %r10 or %r11, and rejects all others.  If the addition
+	 needs %eax, start with the comparison.  The result is the same,
+	 because the stack pointer minus the frame size is lower.  */
+      if (scratch_regno == AX_REG)
+	{
+	  more_label = gen_label_rtx ();
+	  ix86_expand_branch (LTU, stack_pointer_rtx, copy_rtx (limit),
+			      more_label);
+	  rtx_insn *jump_insn = get_last_insn ();
+	  JUMP_LABEL (jump_insn) = more_label;
+	  add_reg_br_prob_note (jump_insn,
+				profile_probability::very_unlikely ());
+	}
+
       /* We need a scratch register to hold the stack pointer minus
 	 the required frame size.  Since this is the very start of the
 	 function, the scratch register can be any caller-saved
@@ -11605,6 +11623,12 @@ ix86_expand_split_stack_prologue (void)
 
   /* Mark the jump as very likely to be taken.  */
   add_reg_br_prob_note (jump_insn, profile_probability::very_likely ());
+
+  if (more_label)
+    {
+      emit_label (more_label);
+      LABEL_NUSES (more_label) = 1;
+    }
 
   if (split_stack_fn == NULL_RTX)
     {
@@ -11822,6 +11846,9 @@ ix86_expand_split_stack_prologue (void)
      case we need to set it based on the stack pointer.  */
   if (cfun->machine->split_stack_varargs_pointer != NULL_RTX)
     {
+      /* gold only recognizes the stack check at the start of the function.
+	 Do not let if-conversion move the next insn in front of it.  */
+      emit_insn (gen_blockage ());
       emit_insn (gen_rtx_SET (scratch_reg,
 			      plus_constant (Pmode, stack_pointer_rtx,
 					     UNITS_PER_WORD)));
