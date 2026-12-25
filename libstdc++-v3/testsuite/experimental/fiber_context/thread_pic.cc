@@ -3,6 +3,7 @@
 // { dg-options "-lstdc++exp" }
 // { dg-additional-options "-pthread" { target pthread } }
 // { dg-additional-options "-O2 -fPIC" { target fpic } }
+// { dg-skip-if "gold rejects TLS relocations in the large code model" { *-*-* } { { "-mcmodel=large" "-fuse-ld=gold" } } { "" } }
 // { dg-require-gthreads "" }
 
 // Copyright (C) 2026 Free Software Foundation, Inc.

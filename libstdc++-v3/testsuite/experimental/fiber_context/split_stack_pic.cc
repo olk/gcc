@@ -2,6 +2,7 @@
 // { dg-require-effective-target fiber_switch }
 // { dg-require-effective-target gold }
 // { dg-require-effective-target fpic }
+// { dg-skip-if "gold does not support the large code model" { *-*-* } { "-mcmodel=large" } { "" } }
 // { dg-options "-fPIC -fsplit-stack -fuse-ld=gold -ffiber-stack-size=16KiB -lstdc++exp" }
 
 // Copyright (C) 2026 Free Software Foundation, Inc.
