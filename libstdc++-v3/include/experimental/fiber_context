@@ -276,15 +276,7 @@ namespace experimental::inline concurrency_v2
     [[__gnu__::__noinline__, __gnu__::__cold__]]
     inline _Eh_globals*
     __this_thread() noexcept
-    {
-      auto __g = __cxxabiv1::__cxa_get_globals();
-#ifdef __SPLIT_STACK__
-      // Not a sibling call: on s390 the linker rejects one to code without
-      // split stacks if the function has no frame.
-      asm ("" : : : "memory");
-#endif
-      return reinterpret_cast<_Eh_globals*>(__g);
-    }
+    { return reinterpret_cast<_Eh_globals*>(__cxxabiv1::__cxa_get_globals()); }
 
 #ifdef __SANITIZE_ADDRESS__
     // Tell AddressSanitizer that this fiber runs now.  __arg is the argument of

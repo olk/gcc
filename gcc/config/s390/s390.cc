@@ -12937,8 +12937,11 @@ s390_expand_split_stack_prologue (void)
 
   r1 = gen_rtx_REG (Pmode, 1);
 
-  /* If no stack frame will be allocated, don't do anything.  */
-  if (!frame_size)
+  /* If no stack frame will be allocated, don't do anything.  A sibling call
+     needs the check, though: the linker changes it to provide more stack if
+     the function calls code without split stacks, and gold rejects functions
+     that make such a call without a check.  */
+  if (!frame_size && !crtl->tail_call_emit)
     {
       if (cfun->machine->split_stack_varargs_pointer != NULL_RTX)
 	{
@@ -12981,6 +12984,11 @@ s390_expand_split_stack_prologue (void)
 
       /* Compare the (maybe adjusted) guard with the stack pointer.  */
       cc = s390_emit_compare (VOIDmode, LT, stack_pointer_rtx, guard);
+
+      /* gold only recognizes the check if it is followed by the insn that
+	 loads %r1.  If register renaming changes the register of the guard,
+	 the scheduler could move this insn into the check.  */
+      emit_insn (gen_blockage ());
     }
 
   call_done = gen_label_rtx ();
