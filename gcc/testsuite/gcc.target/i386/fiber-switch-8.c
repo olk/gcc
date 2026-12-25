@@ -1,5 +1,5 @@
 /* { dg-do compile } */
-/* { dg-options "-O2 -masm=intel -fcf-protection=branch" } */
+/* { dg-options "-O2 -masm=intel -fcf-protection=branch -mindirect-branch=keep" } */
 /* { dg-require-effective-target fiber_switch } */
 /* { dg-require-effective-target masm_intel } */
 

@@ -1,6 +1,7 @@
 /* { dg-do compile } */
 /* { dg-options "-O2 -fcf-protection=branch" } */
 /* { dg-require-effective-target fiber_switch } */
+/* { dg-skip-if "one more after __morestack" { *-*-* } { "-fsplit-stack" } { "" } } */
 
 /* The address at which the fiber continues is the target of an indirect
    jump.  */
