@@ -781,7 +781,8 @@ __morestack_large_model:
 	# is.  Do not call __morestack directly: otherwise a function that
 	# runs on a stack with a null guard, such as a user stack, gets a new
 	# segment on every call under gold.  Without gold this adds the space
-	# for non-split code when a large frame does not fit.
+	# for non-split code when a function in the large code model or with
+	# indirect calls runs out of stack.
 	jmp	__morestack_non_split
 
 	.cfi_endproc
