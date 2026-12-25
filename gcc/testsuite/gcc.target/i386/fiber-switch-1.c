@@ -1,6 +1,7 @@
 /* { dg-do compile } */
 /* { dg-options "-O2 -mno-avx -fcf-protection=none -mindirect-branch=keep -fno-pic" } */
 /* { dg-require-effective-target fiber_switch } */
+/* { dg-skip-if "calls __morestack" { *-*-* } { "-fsplit-stack" } { "" } } */
 
 /* A switch is one indirect jump.  It neither saves registers that are not live
    nor reads or writes the control registers of the floating-point unit, and it

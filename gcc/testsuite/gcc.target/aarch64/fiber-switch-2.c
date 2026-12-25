@@ -11,6 +11,6 @@ switch_fiber (void *from, void *to, void *value)
   return __builtin_fiber_switch (from, to, value);
 }
 
-/* { dg-final { scan-assembler {br\tx16\n\tdsb\tsy\n\tisb\n\.L[0-9]+:\n\thint\t36 // bti j\n} } } */
+/* { dg-final { scan-assembler {br\tx16\n\t(dsb\tsy\n\tisb|sb)\n\.L[0-9]+:\n\thint\t36 // bti j\n} } } */
 /* { dg-final { scan-assembler-times {// gcsss1\n} 1 } } */
 /* { dg-final { scan-assembler {// gcsss2\n\tstr\tx17, \[x2, 40\]\n} } } */

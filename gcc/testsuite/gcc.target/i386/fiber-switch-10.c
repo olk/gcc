@@ -1,5 +1,5 @@
 /* { dg-do compile { target { ! lp64 } } } */
-/* { dg-options "-O2 -fcf-protection=return" } */
+/* { dg-options "-O2 -fcf-protection=return -mindirect-branch=keep" } */
 /* { dg-require-effective-target fiber_switch } */
 
 /* The system does not offer shadow stacks to these programs.  */

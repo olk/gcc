@@ -1,5 +1,5 @@
 /* { dg-do run } */
-/* { dg-options "-O2 -mindirect-branch=thunk -mtune=generic" } */
+/* { dg-options "-O2 -mindirect-branch=thunk -fcf-protection=none -mtune=generic" } */
 /* { dg-require-effective-target fiber_switch } */
 
 /* The prologue saves many registers, which it could do in the red zone, but the
