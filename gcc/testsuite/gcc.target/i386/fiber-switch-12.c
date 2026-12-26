@@ -1,5 +1,5 @@
 /* { dg-do compile { target lp64 } } */
-/* { dg-options "-O2 -mapxf -mapx-inline-asm-use-gpr32 -fcf-protection=none" } */
+/* { dg-options "-O2 -mapxf -mapx-inline-asm-use-gpr32 -fcf-protection=none -fomit-frame-pointer" } */
 /* { dg-require-effective-target fiber_switch } */
 
 /* The switch does not preserve the additional registers of APX either.  */

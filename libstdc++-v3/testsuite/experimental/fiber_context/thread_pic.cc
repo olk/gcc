@@ -4,6 +4,7 @@
 // { dg-additional-options "-pthread" { target pthread } }
 // { dg-additional-options "-O2 -fPIC" { target fpic } }
 // { dg-skip-if "gold rejects TLS relocations in the large code model" { *-*-* } { { "-mcmodel=large" "-fuse-ld=gold" } } { "" } }
+// { dg-skip-if "GCC cannot call __tls_get_addr indirectly" { i?86-*-* x86_64-*-* } { "-mforce-indirect-call" } { "" } }
 // { dg-require-gthreads "" }
 
 // Copyright (C) 2026 Free Software Foundation, Inc.

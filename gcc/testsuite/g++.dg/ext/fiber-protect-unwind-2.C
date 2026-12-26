@@ -1,5 +1,5 @@
 // { dg-do compile { target c++11 } }
-// { dg-options "-fdump-tree-gimple" }
+// { dg-options "-fno-fiber-protect-unwind -fdump-tree-gimple" }
 
 // Without -ffiber-protect-unwind, the program does not need the function.
 

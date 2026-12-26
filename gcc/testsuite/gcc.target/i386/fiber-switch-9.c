@@ -1,5 +1,5 @@
 /* { dg-do compile { target lp64 } } */
-/* { dg-options "-O2 -fcf-protection=return" } */
+/* { dg-options "-O2 -fcf-protection=return -mindirect-branch=keep" } */
 /* { dg-require-effective-target fiber_switch } */
 
 /* The shadow stack is changed if there is one.  */

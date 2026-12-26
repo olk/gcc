@@ -1,4 +1,5 @@
 /* { dg-do compile { target fiber_switch } } */
+/* { dg-skip-if "the errors are reported at link time" { *-*-* } { "-flto*" } { "" } } */
 
 #pragma GCC target "+sme"
 

@@ -7,7 +7,7 @@
 /* { dg-require-effective-target split_stack } */
 /* { dg-require-effective-target gold } */
 /* { dg-options "-O2 -fsplit-stack -fuse-ld=gold -mcmodel=large" } */
-/* { dg-additional-options "-fcf-protection=none" { target i?86-*-* x86_64-*-* } } */
+/* { dg-additional-options "-fcf-protection=none -mindirect-branch=keep" } */
 
 #include <stdint.h>
 #include <stdio.h>

@@ -4,6 +4,7 @@
 // { dg-require-effective-target fpic }
 // { dg-options "-fPIC -fsplit-stack -fuse-ld=gold -ffiber-stack-size=16KiB -lstdc++exp" }
 // { dg-additional-options "-fcf-protection=none" { target i?86-*-* x86_64-*-* } }
+// { dg-skip-if "gold rejects the large code model" { powerpc64le-*-* } { "-mcmodel=large" } { "" } }
 
 // Copyright (C) 2026 Free Software Foundation, Inc.
 //

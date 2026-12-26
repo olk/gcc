@@ -2,6 +2,8 @@
 /* { dg-do run } */
 /* { dg-require-effective-target split_stack } */
 /* { dg-options "-fsplit-stack" } */
+/* The stubs of gold for calls from PC-relative code overlap.  */
+/* { dg-additional-options "-fuse-ld=bfd" { target { powerpc64le-*-* && has_arch_pwr10 } } } */
 
 #include <stdlib.h>
 #include <string.h>

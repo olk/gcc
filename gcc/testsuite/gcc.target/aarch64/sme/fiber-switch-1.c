@@ -1,5 +1,6 @@
 /* { dg-do run { target { aarch64_sme_hw && fiber_switch } } } */
 /* { dg-options "-O2" } */
+/* { dg-skip-if "the lazy save of ZA does not work, not even without fibers" { aarch64_big_endian } } */
 
 /* Fibers that switch while ZA holds data of theirs.  The thread has only one
    ZA and one TPIDR2_EL0, which describes where to save it.  */

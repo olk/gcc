@@ -1,5 +1,5 @@
 /* { dg-do compile } */
-/* { dg-options "-O2 -mno-avx -fcf-protection=none -mindirect-branch=keep -fno-pic" } */
+/* { dg-options "-O2 -mno-avx -fcf-protection=none -mindirect-branch=keep -fno-pic -fno-stack-protector" } */
 /* { dg-require-effective-target fiber_switch } */
 /* { dg-skip-if "calls __morestack" { *-*-* } { "-fsplit-stack" } { "" } } */
 

@@ -11,7 +11,9 @@
 using std::experimental::fiber_context;
 
 static pthread_barrier_t barrier;
-int shared;
+
+// Nothing reads this variable.
+[[gnu::used]] int shared;
 
 [[gnu::noinline]] void
 write_shared ()

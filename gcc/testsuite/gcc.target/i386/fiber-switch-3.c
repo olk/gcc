@@ -1,6 +1,7 @@
 /* { dg-do compile } */
 /* { dg-options "-O2 -mindirect-branch=thunk-extern -fcf-protection=none" } */
 /* { dg-require-effective-target fiber_switch } */
+/* { dg-skip-if "the options cannot be combined" { *-*-* } { "-mcmodel=large" } { "" } } */
 
 /* The jump uses the thunk.  The function that jumps must not use the red zone,
    although it is a leaf function.  */
