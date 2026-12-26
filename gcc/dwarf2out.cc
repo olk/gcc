@@ -30363,6 +30363,29 @@ dwarf2out_init (const char *filename ATTRIBUTE_UNUSED)
     equate_decl_number_to_die (main_translation_unit, comp_unit_die ());
 }
 
+/* Return true if the unwind information of this unit has to be in the section
+   .eh_frame.  This is a per-function setting.  With LTO, the options that are
+   in effect outside of functions do not tell whether a function needs it.  */
+
+static bool
+dwarf2out_unit_needs_eh_frame_p (void)
+{
+  if (dwarf2out_do_eh_frame ())
+    return true;
+
+  if (!in_lto_p
+      || targetm_common.except_unwind_info (&global_options) != UI_DWARF2)
+    return false;
+
+  cgraph_node *node;
+  FOR_EACH_DEFINED_FUNCTION (node)
+    if (opt_for_fn (node->decl, flag_unwind_tables)
+	|| opt_for_fn (node->decl, flag_exceptions))
+      return true;
+
+  return false;
+}
+
 /* Called before compile () starts outputtting functions, variables
    and toplevel asms into assembly.  */
 
@@ -30393,7 +30416,7 @@ dwarf2out_assembly_start (void)
 
   if (HAVE_GAS_CFI_SECTIONS_DIRECTIVE
       && dwarf2out_do_cfi_asm ()
-      && !dwarf2out_do_eh_frame ())
+      && !dwarf2out_unit_needs_eh_frame_p ())
     fprintf (asm_out_file, "\t.cfi_sections\t.debug_frame\n");
 
 #if defined(HAVE_AS_GDWARF_5_DEBUG_FLAG) && defined(HAVE_AS_WORKING_DWARF_N_FLAG)
