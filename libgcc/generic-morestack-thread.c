@@ -41,22 +41,30 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #include <signal.h>
 #include <pthread.h>
 
+#include "gthr.h"
 #include "generic-morestack.h"
 
-/* We declare the pthread functions we need as weak, so that
-   libgcc_s.so does not need to be linked against -lpthread.  */
+/* We declare the pthread functions we need as weak if they may be in a
+   library of their own, so that nothing needs to be linked against
+   -lpthread because of this file.  If they are in libc, the references
+   must not be weak: the linker does not extract a function from a static
+   library for a weak reference, so that a static program would call a
+   null pointer.  */
 
-extern int pthread_once (pthread_once_t *, void (*) (void))
-  __attribute__ ((weak));
+#if SUPPORTS_WEAK && GTHREAD_USE_WEAK
+# define PTHREAD_WEAK __attribute__ ((weak))
+#else
+# define PTHREAD_WEAK
+#endif
+
+extern int pthread_once (pthread_once_t *, void (*) (void)) PTHREAD_WEAK;
 
 extern int pthread_key_create (pthread_key_t *, void (*) (void *))
-  __attribute__ ((weak));
+  PTHREAD_WEAK;
 
-extern int pthread_setspecific (pthread_key_t, const void *)
-  __attribute__ ((weak));
+extern int pthread_setspecific (pthread_key_t, const void *) PTHREAD_WEAK;
 
-extern int pthread_sigmask (int, const sigset_t *, sigset_t *)
-  __attribute__ ((weak));
+extern int pthread_sigmask (int, const sigset_t *, sigset_t *) PTHREAD_WEAK;
 
 /* The key for the list of stack segments to free when the thread
    exits.  This is created by pthread_key_create.  */
@@ -76,7 +84,9 @@ free_segments (void* arg)
 {
   /* We must block signals in case the signal handler tries to split
      the stack.  We leave them blocked while the thread exits.  */
+#if SUPPORTS_WEAK && GTHREAD_USE_WEAK
   if (pthread_sigmask)
+#endif
     {
       sigset_t mask;
 
@@ -151,7 +161,7 @@ int __wrap_pthread_create (pthread_t *, const pthread_attr_t *,
 
 extern int __real_pthread_create (pthread_t *, const pthread_attr_t *,
 				  void *(*start_routine) (void *), void *)
-  __attribute__ ((weak));
+  PTHREAD_WEAK;
 
 int
 __wrap_pthread_create (pthread_t *tid, const pthread_attr_t *attr,
