@@ -2953,16 +2953,18 @@ emit_split_stack_prologue (rs6000_stack_t *info, rtx_insn *sp_adjust,
 {
   cfun->machine->split_stack_argp_used = true;
 
-  if (sp_adjust)
+  rtx r12 = gen_rtx_REG (Pmode, 12);
+
+  /* The loop that probes a large frame for -fstack-clash-protection has its
+     end address in r12.  */
+  if (sp_adjust && !reg_mentioned_p (r12, PATTERN (sp_adjust)))
     {
-      rtx r12 = gen_rtx_REG (Pmode, 12);
       rtx sp_reg_rtx = gen_rtx_REG (Pmode, STACK_POINTER_REGNUM);
       rtx set_r12 = gen_rtx_SET (r12, sp_reg_rtx);
       emit_insn_before (set_r12, sp_adjust);
     }
   else if (frame_off != 0 || REGNO (frame_reg_rtx) != 12)
     {
-      rtx r12 = gen_rtx_REG (Pmode, 12);
       if (frame_off == 0)
 	emit_move_insn (r12, frame_reg_rtx);
       else
@@ -2971,7 +2973,6 @@ emit_split_stack_prologue (rs6000_stack_t *info, rtx_insn *sp_adjust,
 
   if (info->push_p)
     {
-      rtx r12 = gen_rtx_REG (Pmode, 12);
       rtx r29 = gen_rtx_REG (Pmode, 29);
       rtx cr7 = gen_rtx_REG (CCUNSmode, CR7_REGNO);
       rtx_code_label *not_more = gen_label_rtx ();
