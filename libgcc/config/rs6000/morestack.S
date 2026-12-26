@@ -314,6 +314,15 @@ ENTRY0(__morestack)
 cleanup:
 	.cfi_def_cfa_register %r29
 	std %r3,PARAMREG_SAVE(%r29)	# Save exception header
+#if _CALL_ELF == 2 && !defined __PCREL__
+# If our caller is pcrel code, the unwinder cannot restore r2, which can
+# still be the one of another library.  Set it up again.
+	bcl 20,31,1f
+1:
+	mflr %r12
+	addis %r2,%r12,.TOC.-1b@ha
+	addi %r2,%r2,.TOC.-1b@l
+#endif
 	# size_t __generic_findstack (void *stack)
 	mr %r3,%r29
 	bl JUMP_TARGET(__generic_findstack)
