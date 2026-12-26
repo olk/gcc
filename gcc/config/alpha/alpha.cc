@@ -8394,7 +8394,12 @@ alpha_does_function_need_gp (void)
     if (NONDEBUG_INSN_P (insn)
 	&& GET_CODE (PATTERN (insn)) != USE
 	&& GET_CODE (PATTERN (insn)) != CLOBBER
-	&& get_attr_usegp (insn))
+	&& (get_attr_usegp (insn)
+	    /* The attribute only knows about loads and stores.  */
+	    || alpha_find_lo_sum_using_gp (insn)
+	    /* Without optimization, insns that access small data are split
+	       after the prologue has been emitted.  */
+	    || some_small_symbolic_operand_int (PATTERN (insn))))
       return 1;
 
   return 0;
