@@ -89,11 +89,12 @@ extern const char *host_detect_local_cpu (int argc, const char **argv);
       -dynamic-linker " GNU_USER_DYNAMIC_LINKER "} \
       %{static:-static}}"
 
-/* It's safe to pass -s always, even if -g is not used.  */
+/* It's safe to pass -s always, even if -g is not used.  LTO does not generate
+   PIC for a normal program, whatever the options say.  */
 #undef ASM_SPEC
 #define ASM_SPEC "\
 -s \
-%{" FPIE_OR_FPIC_SPEC ":-K PIC} \
+%{flinker-output=exec:;" FPIE_OR_FPIC_SPEC ":-K PIC} \
 %{!.c:%{findirect-dispatch:-K PIC}} \
 %(asm_cpu) %(asm_relax)"
 
