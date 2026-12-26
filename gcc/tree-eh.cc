@@ -21,6 +21,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "system.h"
 #include "coretypes.h"
 #include "backend.h"
+#include "target.h"
 #include "rtl.h"
 #include "tree.h"
 #include "gimple.h"
@@ -3527,6 +3528,28 @@ make_pass_refactor_eh (gcc::context *ctxt)
   return new pass_refactor_eh (ctxt);
 }
 
+/* Return true if a cleanup in region R of the current function ends with
+   __cxa_end_cleanup instead of _Unwind_Resume.  It must do so if and only if
+   the personality function has called __cxa_begin_cleanup.  */
+
+static bool
+use_cxa_end_cleanup_p (eh_region r)
+{
+  if (!in_lto_p)
+    return r->use_cxa_end_cleanup;
+
+  /* Link-time optimization chooses a personality function for the functions
+     that only have cleanups, and it inlines functions of one language into
+     those of another.  The language of R does not matter then.  */
+  if (!targetm.arm_eabi_unwinder)
+    return false;
+
+  tree personality = DECL_FUNCTION_PERSONALITY (current_function_decl);
+  if (!personality)
+    personality = lang_hooks.eh_personality ();
+  return id_equal (DECL_ASSEMBLER_NAME (personality), "__gxx_personality_v0");
+}
+
 /* At the end of gimple optimization, we can lower RESX.  */
 
 static bool
@@ -3663,7 +3686,7 @@ lower_resx (basic_block bb, gresx *stmt,
 
       /* The ARM EABI redefines _Unwind_Resume as __cxa_end_cleanup
 	 with no arguments for C++.  Check for that.  */
-      if (src_r->use_cxa_end_cleanup)
+      if (use_cxa_end_cleanup_p (src_r))
 	{
 	  fn = builtin_decl_implicit (BUILT_IN_CXA_END_CLEANUP);
 	  x = gimple_build_call (fn, 0);
