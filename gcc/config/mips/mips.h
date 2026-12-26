@@ -205,10 +205,12 @@ struct mips_cpu_info {
 /* True if TARGET_USE_GOT and if $gp is a call-clobbered register.  */
 #define TARGET_CALL_CLOBBERED_GP (TARGET_ABICALLS && TARGET_OLDABI)
 
-/* Whether the target supports __builtin_fiber_switch.  */
+/* Whether the target supports __builtin_fiber_switch.  MIPS16 and microMIPS
+   code does not.  Outside of functions, the flags of the target never select
+   such code, so ask for the mode that the options set for all functions.  */
 #define TARGET_FIBER_SWITCH \
   ((TARGET_64BIT ? mips_abi == ABI_64 : mips_abi == ABI_32) \
-   && !TARGET_MIPS16 && !TARGET_MICROMIPS)
+   && !(cfun ? TARGET_COMPRESSION : mips_base_compression_flags))
 
 /* True if TARGET_USE_GOT and if $gp is a call-saved register.  */
 #define TARGET_CALL_SAVED_GP (TARGET_USE_GOT && !TARGET_CALL_CLOBBERED_GP)
