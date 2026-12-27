@@ -70,10 +70,13 @@ program prints all n from 2 to 30.
 
 Bugs of GCC that this fork fixes:
 
-These bugs are in released versions of GCC and in trunk (r17-6836).
-They are described here, because the creation of accounts for GCC's
-Bugzilla is restricted.  The first four are in the compiler.  The other
-six are in the part of libgcc that supports -fsplit-stack.
+These bugs are in released versions of GCC and in trunk (r17-6836 or
+later).  They are described here, because the creation of accounts for
+GCC's Bugzilla is restricted.  The first nine are in the compiler.  The
+other eight are in the part of libgcc that supports -fsplit-stack.
+
+The test programs for other CPUs than x86 ran in the emulator QEMU.
+Their commands use the cross compilers of Debian and Ubuntu.
 
 - Wrong code for exception handlers, fixed by commit [c563d30ef49]
 
@@ -303,6 +306,274 @@ six are in the part of libgcc that supports -fsplit-stack.
   $ gcc -m32 -fsplit-stack va.c
   $ ./a.out
   Aborted (core dumped)
+  ```
+
+  </details>
+
+- Internal error on PowerPC, fixed by commit [6991c2a2270]
+
+  With -fsplit-stack and -fstack-clash-protection on 64-bit PowerPC, GCC
+  can stop with an internal error, or the compiled program crashes.
+  This happens if a function has a large frame and gets some of its
+  arguments on the stack.
+
+  At its start, the function accesses each page of its frame in a loop,
+  and the register r12 contains the end address of the loop.  Right
+  before the loop, the code for -fsplit-stack overwrites r12 with the
+  address of the arguments (`emit_split_stack_prologue` in
+  gcc/config/rs6000/rs6000-logue.cc).  With optimization, GCC fails when
+  it creates the unwind information for this code.  Without
+  optimization, the loop does not end, and the program crashes when it
+  leaves the stack.
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).  In
+  Ubuntu, GCC enables -fstack-clash-protection by default.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* clash.c */
+  struct args
+  {
+    char buf[100];
+  } a;
+
+  __attribute__((noipa)) void
+  use (char *p)
+  {
+    *p = 0;
+  }
+
+  /* The frame is large, and a part of b is passed on the stack.  */
+  __attribute__((noipa)) int
+  f (struct args b)
+  {
+    char buf[100000];
+    use (buf);
+    return b.buf[99];
+  }
+
+  int
+  main (void)
+  {
+    return f (a);
+  }
+  ```
+
+  ```
+  $ powerpc64le-linux-gnu-gcc -O2 -fsplit-stack -fstack-clash-protection clash.c
+  during RTL pass: dwarf2
+  clash.c: In function 'f':
+  clash.c:20:1: internal compiler error: in dwarf2out_frame_debug_expr, at dwarf2cfi.cc:1844
+  ```
+
+  </details>
+
+- Uncaught exceptions on MIPS and SPARC, fixed by commit [6a61d6186d7]
+
+  If a C++ program for MIPS or 64-bit SPARC is compiled with -g, -flto
+  and -flto-partition=none, an exception can terminate it, although the
+  program would catch the exception.
+
+  The unwinder needs the section .eh_frame, but the program only
+  contains .debug_frame, which is for debuggers.  GCC decides at the
+  start of its output whether .eh_frame is necessary
+  (`dwarf2out_assembly_start` in gcc/dwarf2out.cc).  With -flto,
+  -fexceptions is an option of each function, but GCC checks the options
+  that apply outside of functions.  They do not contain -fexceptions any
+  more if GCC has already read the code of a function, for example to
+  compare it with another one.
+
+  All tested versions have this bug on MIPS (GCC 9.5 to 16.1 and trunk).
+  On SPARC, GCC 9.5 to 16.2 have it, but not trunk, which always creates
+  .eh_frame there.  Released versions already do so on x86-64 and
+  AArch64.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c++
+  // lto.C
+  __attribute__((noinline)) void
+  f ()
+  {
+    throw 1;
+  }
+
+  // GCC compares the code of f and g, because they look the same.
+  __attribute__((noinline)) void
+  g ()
+  {
+    throw 1;
+  }
+
+  int
+  main ()
+  {
+    try { f (); }
+    catch (int) { }
+    try { g (); }
+    catch (int) { }
+  }
+  ```
+
+  ```
+  $ mips-linux-gnu-g++ -O2 -g -flto -flto-partition=none lto.C
+  $ qemu-mips -L /usr/mips-linux-gnu a.out
+  terminate called after throwing an instance of 'int'
+  qemu: uncaught target signal 6 (Aborted) - core dumped
+  Aborted (core dumped)
+  ```
+
+  </details>
+
+- Crash of pthread_exit on Arm, fixed by commit [df648c1f046]
+
+  If a C++ program for 32-bit Arm is compiled with -flto, it can be
+  terminated when a thread calls pthread_exit or is canceled.  This
+  happens if the thread has to destroy objects in more than one
+  function.  It also happened when unwind() ended a fiber.
+
+  On this target, the code that destroys the objects of a function has
+  to end with a call of `__cxa_end_cleanup`.  The C++ front end marks
+  this code, but the mark gets lost with -flto, and the code ends with a
+  call of `_Unwind_Resume` instead (`lower_resx` in gcc/tree-eh.cc).
+  The C++ library then assumes that it still destroys the objects of the
+  first function, and it terminates the program in the second one.
+  Exceptions of C++ still work.
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c++
+  // exit.C
+  #include <pthread.h>
+  #include <stdio.h>
+
+  struct S
+  {
+    ~S () { puts ("destroyed"); }
+  };
+
+  // pthread_exit destroys s in both calls of f.
+  __attribute__((noipa)) void
+  f (int i)
+  {
+    S s;
+    if (i == 2)
+      pthread_exit (nullptr);
+    f (i + 1);
+  }
+
+  int
+  main ()
+  {
+    f (1);
+  }
+  ```
+
+  ```
+  $ arm-linux-gnueabihf-g++ -O2 -flto exit.C
+  $ qemu-arm -L /usr/arm-linux-gnueabihf a.out
+  destroyed
+  terminate called without an active exception
+  qemu: uncaught target signal 6 (Aborted) - core dumped
+  Aborted (core dumped)
+  ```
+
+  </details>
+
+- Wrong addresses on Alpha, fixed by commit [3d229c4ce33]
+
+  With -msmall-data, a function can access a wrong address instead of a
+  small global variable.
+
+  With this option, functions access small variables relative to the
+  global pointer, the register $29.  Each module of a program has a
+  global pointer of its own, so a function has to set it before it uses
+  it.  GCC does not do this if the function only accesses small
+  variables with atomic operations or asm statements
+  (`alpha_does_function_need_gp` in gcc/config/alpha/alpha.cc).  Without
+  optimization, simple loads and stores are affected, too.  The function
+  then uses the global pointer of its caller, which is wrong if the
+  caller is in another module, such as the C library.
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* gp.c */
+  #include <stdlib.h>
+
+  static int n;
+
+  /* The C library calls this function.  */
+  int
+  compare (const void *a, const void *b)
+  {
+    __atomic_fetch_add (&n, 1, __ATOMIC_RELAXED);
+    return 0;
+  }
+
+  int
+  main (void)
+  {
+    int a[2] = { 1, 2 };
+    qsort (a, 2, sizeof (int), compare);
+    if (n != 1)
+      abort ();
+  }
+  ```
+
+  ```
+  $ alpha-linux-gnu-gcc -O2 -msmall-data gp.c
+  $ qemu-alpha -L /usr/alpha-linux-gnu a.out
+  qemu: uncaught target signal 6 (Aborted) - core dumped
+  Aborted (core dumped)
+  ```
+
+  </details>
+
+- Wrong addresses on SPARC, fixed by commit [332a9529c4f]
+
+  If a program for 64-bit SPARC is linked with -flto and
+  -flto-partition=none, it can use wrong addresses and crash.  This
+  happens if its objects were compiled with -fPIC or -fPIE, but the
+  program is not linked with -pie.
+
+  The linker tells GCC that the program runs at a fixed address, so GCC
+  does not generate position-independent code for it.  However, GCC
+  still calls the assembler with the option -K PIC (`ASM_SPEC` in
+  gcc/config/sparc/linux64.h).  The assembler then uses the offset of an
+  entry in the global offset table instead of the address of a variable.
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).  The
+  test needs -no-pie, because GCC links with -pie by default in Debian.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* pic.c */
+  volatile int n = 1;
+
+  int
+  main (void)
+  {
+    if (n != 1)
+      __builtin_abort ();
+  }
+  ```
+
+  ```
+  $ sparc64-linux-gnu-gcc -O2 -fPIC -flto -flto-partition=none -no-pie pic.c
+  $ qemu-sparc64 -L /usr/sparc64-linux-gnu a.out
+  Segmentation fault (core dumped)
   ```
 
   </details>
@@ -686,10 +957,91 @@ six are in the part of libgcc that supports -fsplit-stack.
 
   </details>
 
+- Crash with exceptions on POWER10, fixed by commit [479c8441f42]
+
+  If a program is compiled with -fsplit-stack and -mcpu=power10, it can
+  crash when an exception leaves a stack segment.  This also happens
+  with pthread_exit, and it happened when unwind() ended a fiber.
+
+  The register r2 contains the address of the table that a module uses
+  to call functions in other modules.  Code for POWER10 does not need
+  this register and does not preserve it.  `__morestack` therefore sets
+  it before it calls other functions, but not in the part that runs when
+  an exception leaves the segment (libgcc/config/rs6000/morestack.S).
+  There, r2 can still have the value of another library, and the call of
+  `_Unwind_Resume` jumps to a wrong address.
+
+  All tested versions that support POWER10 have this bug (GCC 10.5 to
+  16.2 and trunk).
+
+  <details>
+  <summary>Test program</summary>
+
+  The program is throw.C from "Crash with exceptions and a shadow stack".
+
+  ```
+  $ powerpc64le-linux-gnu-g++ -fsplit-stack -mcpu=power10 throw.C
+  $ qemu-ppc64le -cpu power10 -L /usr/powerpc64le-linux-gnu a.out
+  qemu: uncaught target signal 11 (Segmentation fault) - core dumped
+  Segmentation fault (core dumped)
+  ```
+
+  </details>
+
+- Crash of static programs with threads, fixed by commit [898194e079e]
+
+  With -fsplit-stack and -static, a program crashes when it creates a
+  thread.
+
+  libgcc then calls functions such as `pthread_key_create`, but it only
+  has weak references to them (libgcc/generic-morestack-thread.c).  For
+  a weak reference, the linker does not add a function from a static
+  library to the program.  If nothing else in the program needs the
+  function, libgcc calls a null pointer.
+
+  All tested versions have this bug with glibc 2.35 or later (GCC 9.5 to
+  16.2 and trunk).  With glibc 2.31, the test passes.  In that version,
+  these functions were not in libc, but in a library of their own.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* thread.c */
+  #include <pthread.h>
+
+  void *
+  f (void *p)
+  {
+    return p;
+  }
+
+  int
+  main (void)
+  {
+    pthread_t t;
+    pthread_create (&t, NULL, f, NULL);
+    return pthread_join (t, NULL);
+  }
+  ```
+
+  ```
+  $ gcc -fsplit-stack -static thread.c
+  $ ./a.out
+  Segmentation fault (core dumped)
+  ```
+
+  </details>
+
 [c563d30ef49]: https://github.com/olk/gcc/commit/c563d30ef4955fe60ccd13f40c2a0d154072ffbc
 [b7660453842]: https://github.com/olk/gcc/commit/b7660453842f325e25ea9fe642d2a9a8f8dcb37b
 [5eb75994e66]: https://github.com/olk/gcc/commit/5eb75994e66bad4a03a5865682d252c50d718ff0
 [e7a029f3489]: https://github.com/olk/gcc/commit/e7a029f348950cb924c0a08f8abead74a1bcc018
+[6991c2a2270]: https://github.com/olk/gcc/commit/6991c2a22707eb41767c942079c0bbd7a906b2b1
+[6a61d6186d7]: https://github.com/olk/gcc/commit/6a61d6186d758989e95ae8c75870de3be0349cf7
+[df648c1f046]: https://github.com/olk/gcc/commit/df648c1f0467ea2df5d55475b2639210a6c00f1c
+[3d229c4ce33]: https://github.com/olk/gcc/commit/3d229c4ce335971369729512d5f2df2b84d7039b
+[332a9529c4f]: https://github.com/olk/gcc/commit/332a9529c4f828f1fa5c2e3eb59fbe9c9b91a791
 [1d7f3f8b5d9]: https://github.com/olk/gcc/commit/1d7f3f8b5d932c90434a3013bc03ff67be93ad67
 [2fe76d65aff]: https://github.com/olk/gcc/commit/2fe76d65aff20414c0b27ce3dd66ec9278c2ae2b
 [02f8189a84f]: https://github.com/olk/gcc/commit/02f8189a84f4870b30aaf69f6579369d62414eb5
@@ -697,6 +1049,8 @@ six are in the part of libgcc that supports -fsplit-stack.
 [7a89d0206ef]: https://github.com/olk/gcc/commit/7a89d0206efeca084badc095174988d3ac782201
 [2787b7cab93]: https://github.com/olk/gcc/commit/2787b7cab93852f3c67b2de0e5c3b18eb083a241
 [c84252d9844]: https://github.com/olk/gcc/commit/c84252d984446cf46f4c484efa149780ef81d1bc
+[479c8441f42]: https://github.com/olk/gcc/commit/479c8441f420d1b6ac0292db47cf2bbf26baeb9a
+[898194e079e]: https://github.com/olk/gcc/commit/898194e079e29e304e1753cd484049c295cbe384
 [glibc bug 32996]: https://sourceware.org/bugzilla/show_bug.cgi?id=32996
 
 ----------------------------------------------------------------------
