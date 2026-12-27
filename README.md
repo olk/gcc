@@ -1,42 +1,43 @@
-This is a fork of the GNU Compiler Collection (GCC).  It implements
-the class fiber_context from the C++ proposal P0876:
+# GCC with `fiber_context`
 
-  https://github.com/olk/P0876/
+This is a fork of the GNU Compiler Collection (GCC).  It implements the class `fiber_context` from the C++
+proposal [P0876](https://github.com/olk/P0876/) in g++ and libstdc++.
 
-A fiber is a function that runs on a stack of its own.  It can be
-suspended at any point, together with the functions that it has
-called, and it continues there when it is resumed.  A fiber_context
-represents a suspended fiber: resume() suspends the running fiber and
-continues the one that the object represents.  There is no scheduler:
-a fiber runs until it resumes another one.
+A fiber is a function that runs on a stack of its own. It can be suspended at
+any point, together with the functions that it has called, and it continues
+there when it is resumed. A `fiber_context` represents a suspended fiber:
+`resume()` suspends the running fiber and continues the one that the object
+represents. There is no scheduler: a fiber runs until it resumes another one.
 
-The class is std::experimental::fiber_context in the header
-<experimental/fiber_context>.  It needs C++20 or later:
+The class is `std::experimental::fiber_context` in the header
+`<experimental/fiber_context>`. It needs C++20 or later:
 
-  g++ -std=c++20 prog.cc -lstdc++exp
+```
+g++ -std=c++20 prog.cc -lstdc++exp
+```
 
-Stacks of fibers:
+## Stacks of fibers:
 
 - By default, the library allocates a stack for each fiber: 128 KiB
   on most 64-bit targets, 64 KiB on 32-bit targets.  The option
-  -ffiber-stack-size= sets another size.  The stack only takes memory
+  `-ffiber-stack-size=` sets another size.  The stack only takes memory
   that the fiber uses, and an inaccessible page below it ends the
   program if the stack overflows.
 
 - The program can provide the stack as a `std::span<std::byte>`, with a
   function that releases it after the fiber has ended.
 
-- With -fsplit-stack, the stacks from the library grow when they are
+- With `-fsplit-stack`, the stacks from the library grow when they are
   too small, but those from the program do not.  This is available on
   GNU/Linux for x86, 64-bit PowerPC and S/390.
 
-- As an extension, std::experimental::unwind() ends a suspended fiber
+- As an extension, `std::experimental::unwind()` ends a suspended fiber
   early and destroys the objects on its stack.
 
 For details, see "Fibers" in the libstdc++ manual, in the file
 libstdc++-v3/doc/xml/manual/using.xml.
 
-Performance:
+## Performance:
 
 The benchmark fibonacci.cc computes fib(n) recursively on a fiber that
 serves as a generator: for each leaf of the recursion, the fiber
@@ -68,7 +69,7 @@ about 4 million values each.  The source is in the directory
 libstdc++-v3/testsuite/performance/experimental/fiber_context, and the
 program prints all n from 2 to 30.
 
-Bugs of GCC that this fork fixes:
+## Bugs of GCC that this fork fixes
 
 These bugs are in released versions of GCC and in trunk (r17-6836 or
 later).  They are described here, because the creation of accounts for
