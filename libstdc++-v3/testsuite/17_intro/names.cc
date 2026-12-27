@@ -310,6 +310,8 @@
 #undef f
 // <asm/types.h> defines __vector128::u
 #undef u
+// <fenv.h> defines fenv_t::__unused
+#undef __unused
 #endif
 
 #if defined (__linux__) && defined (__sparc__)
