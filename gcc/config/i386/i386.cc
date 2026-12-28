@@ -5224,6 +5224,8 @@ ix86_va_start (tree valist, rtx nextarg)
   rtx ovf_rtx;
 
   if (flag_split_stack
+      && (lookup_attribute ("no_split_stack", DECL_ATTRIBUTES (cfun->decl))
+	  == NULL)
       && cfun->machine->split_stack_varargs_pointer == NULL_RTX)
     {
       unsigned int scratch_regno;
