@@ -10711,7 +10711,7 @@ void
 rs6000_expand_fiber_init (rtx state, rtx stack_top, rtx entry)
 {
   /* The function may use the frame of its caller to save the link register, the
-     TOC pointer and, in the 64-bit ELFv1 ABI, its arguments.  */
+     TOC pointer and, in the 64-bit ABIs of AIX and ELFv1, its arguments.  */
   HOST_WIDE_INT size = (DEFAULT_ABI == ABI_AIX ? 112
 			: DEFAULT_ABI == ABI_ELFv2 ? 32 : 16);
   rtx sp = expand_simple_binop (Pmode, PLUS, stack_top, GEN_INT (-size),

@@ -6,6 +6,7 @@ MAJOR=$(firstword $(subst :, ,$(libtool_VERSION)))
 ARX=$(shell echo $(AR) | sed -e 's/-X[^ ]*//g')
 SUPOBJS=$(shell $(ARX) -X$(BITS) t ../ppc$(BITS)/$(PACKAGE)-v3/libsupc++/.libs/libsupc++.a)
 FSOBJS=$(shell $(ARX) -X$(BITS) t ../ppc$(BITS)/$(PACKAGE)-v3/src/filesystem/.libs/libstdc++fs.a 2>/dev/null)
+EXPOBJS=$(shell $(ARX) -X$(BITS) t ../ppc$(BITS)/$(PACKAGE)-v3/src/experimental/.libs/libstdc++exp.a 2>/dev/null)
 endif
 all-local:
 ifneq ($(MULTIDIRS),)
@@ -16,6 +17,14 @@ ifneq ($(MULTIDIRS),)
 	if test -n "$(FSOBJS)"; then \
 		$(ARX) -X$(BITS) rc src/filesystem/.libs/libstdc++fs.a ${addprefix ../ppc$(BITS)/$(PACKAGE)-v3/src/filesystem/,$(FSOBJS)}; \
 		$(ARX) -X$(BITS) rc ../pthread/$(PACKAGE)-v3/src/filesystem/.libs/libstdc++fs.a ${addprefix ../pthread/ppc$(BITS)/$(PACKAGE)-v3/src/filesystem/,$(FSOBJS)}; \
+	fi
+# The objects of libstdc++exp.a are in several directories.
+	if test -n "$(EXPOBJS)"; then \
+		$(ARX) -X$(BITS) x ../ppc$(BITS)/$(PACKAGE)-v3/src/experimental/.libs/libstdc++exp.a $(EXPOBJS) && \
+		$(ARX) -X$(BITS) rc src/experimental/.libs/libstdc++exp.a $(EXPOBJS) && \
+		$(ARX) -X$(BITS) x ../pthread/ppc$(BITS)/$(PACKAGE)-v3/src/experimental/.libs/libstdc++exp.a $(EXPOBJS) && \
+		$(ARX) -X$(BITS) rc ../pthread/$(PACKAGE)-v3/src/experimental/.libs/libstdc++exp.a $(EXPOBJS) && \
+		rm -f $(EXPOBJS); \
 	fi
 endif
 endif

@@ -41,11 +41,11 @@
 #define TARGET_XCOFF (TARGET_OBJECT_FORMAT == OBJECT_XCOFF)
 #define TARGET_MACHO (TARGET_OBJECT_FORMAT == OBJECT_MACHO)
 
-/* Whether the target supports __builtin_fiber_switch.  */
+/* Whether the target supports __builtin_fiber_switch.  AIX needs the 64-bit
+   mode, because the switch does not change the TOC pointer in 32-bit mode.  */
 #define TARGET_FIBER_SWITCH \
-  (TARGET_ELF && (TARGET_64BIT ? DEFAULT_ABI == ABI_AIX \
-				 || DEFAULT_ABI == ABI_ELFv2 \
-			       : DEFAULT_ABI == ABI_V4))
+  (TARGET_64BIT ? DEFAULT_ABI == ABI_AIX || DEFAULT_ABI == ABI_ELFv2 \
+		: DEFAULT_ABI == ABI_V4)
 
 #ifndef TARGET_AIX
 #define TARGET_AIX 0
