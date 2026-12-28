@@ -44,6 +44,10 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #include "gthr.h"
 #include "generic-morestack.h"
 
+/* Not all multilibs support split stacks.  */
+
+#ifdef STACK_GUARD_VALUE
+
 /* We declare the pthread functions we need as weak if they may be in a
    library of their own, so that nothing needs to be linked against
    -lpthread because of this file.  If they are in libc, the references
@@ -185,4 +189,5 @@ __wrap_pthread_create (pthread_t *tid, const pthread_attr_t *attr,
   return __real_pthread_create (tid, attr, stack_split_initialize_thread, args);
 }
 
+#endif /* defined (STACK_GUARD_VALUE) */
 #endif /* !defined (inhibit_libc) */

@@ -22,9 +22,6 @@ a copy of the GCC Runtime Library Exception along with this program;
 see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 <http://www.gnu.org/licenses/>.  */
 
-/* powerpc 32-bit not supported.  */
-#if !defined __powerpc__ || defined __powerpc64__
-
 #include "tconfig.h"
 #include "tsystem.h"
 #include "coretypes.h"
@@ -38,6 +35,10 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #include <string.h>
 
 #include "generic-morestack.h"
+
+/* Not all multilibs support split stacks.  */
+
+#ifdef STACK_GUARD_VALUE
 
 extern void
 __splitstack_swapcontext (void *from[10], void *to[10])
@@ -97,5 +98,5 @@ __asm__ (".section .note.GNU-split-stack,\"\",@progbits\n"
 	 "\t.section .note.GNU-no-split-stack,\"\",@progbits\n"
 	 "\t.text");
 
+#endif /* defined (STACK_GUARD_VALUE) */
 #endif /* !defined (inhibit_libc) */
-#endif /* not powerpc 32-bit */

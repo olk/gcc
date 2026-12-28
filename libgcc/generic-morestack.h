@@ -68,7 +68,9 @@ extern __thread struct stack_segment *__morestack_current_segment;
 extern __thread struct initial_sp __morestack_initial_sp;
 
 /* The stack guard, which __morestack_get_guard and __morestack_set_guard
-   access.  This avoids the calls.  */
+   access.  This avoids the calls.  Some multilibs of a target may not
+   support split stacks, such as 32-bit PowerPC.  This macro is not defined
+   for them, and the files that include this header are empty.  */
 
 #if defined __x86_64__ && defined __LP64__
 #define STACK_GUARD_VALUE (*(void *__seg_fs *) 0x70)
@@ -82,11 +84,6 @@ register char *thread_pointer __asm__ ("r13");
 #elif defined __s390x__
 #define STACK_GUARD_VALUE \
   (*(void **) ((char *) __builtin_thread_pointer () + 0x38))
-#elif defined __powerpc__
-/* 32-bit PowerPC is not supported.  generic-morestack-thread.c is compiled
-   for it all the same, but does not use the stack guard.  */
-#else
-#error "unrecognized target"
 #endif
 
 /* The offsets into the arrays used by __splitstack_getcontext and

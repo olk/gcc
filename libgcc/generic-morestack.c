@@ -25,9 +25,6 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 
 #pragma GCC optimize ("no-isolate-erroneous-paths-dereference")
 
-/* powerpc 32-bit not supported.  */
-#if !defined __powerpc__ || defined __powerpc64__
-
 #include "tconfig.h"
 #include "tsystem.h"
 #include "coretypes.h"
@@ -52,6 +49,10 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 #include <sys/uio.h>
 
 #include "generic-morestack.h"
+
+/* Not all multilibs support split stacks.  */
+
+#ifdef STACK_GUARD_VALUE
 
 /* Some systems use LD_PRELOAD or similar tricks to add hooks to
    mmap/munmap.  That breaks this code, because when we call mmap
@@ -1155,5 +1156,5 @@ __splitstack_find_context (void *context[NUMBER_OFFSETS], size_t *stack_size,
 			    initial_sp);
 }
 
+#endif /* defined (STACK_GUARD_VALUE) */
 #endif /* !defined (inhibit_libc) */
-#endif /* not powerpc 32-bit */
