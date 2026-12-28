@@ -1,6 +1,6 @@
 /* { dg-do compile } */
-/* { dg-options "-fsanitize=shadow-call-stack -ffixed-x18 -fno-exceptions" { target aarch64*-*-* } } */
-/* { dg-options "-fstack-limit-symbol=limit" { target { ! aarch64*-*-* } } } */
+/* { dg-options "-fsanitize=shadow-call-stack -ffixed-x18 -fno-exceptions" { target { aarch64*-*-* && { ! *-*-darwin* } } } } */
+/* { dg-options "-fstack-limit-symbol=limit" { target { { ! aarch64*-*-* } || *-*-darwin* } } } */
 /* { dg-require-effective-target fiber_switch } */
 /* { dg-skip-if "the errors are reported at link time" { *-*-* } { "-flto*" } { "" } } */
 

@@ -5,8 +5,8 @@
 /*
 ** switch_fiber:
 **	...
-**	bl	__arm_za_disable
-**	adr	x16, (\.[A-Z0-9]+)
+**	bl	_*__arm_za_disable
+**	adr	x16, (\.?[A-Z0-9]+)
 **	mov	x17, sp
 **	stp	x17, x29, \[x2\]
 **	str	x16, \[x2, 16\]
@@ -37,7 +37,7 @@ init_fiber (void *state, void *top, void (*entry) (void *, void *))
 }
 
 /* The fiber continues behind the jump.  */
-/* { dg-final { scan-assembler {\tadr\tx16, (\.L[0-9]+)\n.*\tbr\tx16\n\1:\n} } } */
+/* { dg-final { scan-assembler {\tadr\tx16, (\.?L[0-9]+)\n.*\tbr\tx16\n\1:\n} } } */
 
 /* All call-saved registers are saved, as the switch preserves none.  */
 /* { dg-final { scan-assembler {stp\tx27, x28, \[sp} } } */

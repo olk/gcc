@@ -13199,7 +13199,7 @@ aarch64_expand_fiber_jump (rtx to, rtx value)
 static void
 aarch64_output_fiber_za_disable (void)
 {
-  output_asm_insn ("bl\t__arm_za_disable", nullptr);
+  output_asm_insn ("bl\t" USER_LABEL_PREFIX "__arm_za_disable", nullptr);
 }
 
 /* Output the code that changes to the guarded control stack (GCS) of the fiber
