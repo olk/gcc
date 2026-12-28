@@ -73,8 +73,8 @@ program prints all n from 2 to 30.
 
 These bugs are in released versions of GCC and in trunk (r17-6836 or
 later).  They are described here, because the creation of accounts for
-GCC's Bugzilla is restricted.  The first nine are in the compiler.  The
-other eight are in the part of libgcc that supports -fsplit-stack.
+GCC's Bugzilla is restricted.  The first thirteen are in the compiler.
+The other nine are in the part of libgcc that supports -fsplit-stack.
 
 The test programs for other CPUs than x86 ran in the emulator QEMU.
 Their commands use the cross compilers of Debian and Ubuntu.
@@ -311,6 +311,58 @@ Their commands use the cross compilers of Debian and Ubuntu.
 
   </details>
 
+- Wrong variadic arguments with no_split_stack, fixed by commit
+  [61f5d423731]
+
+  With -fsplit-stack on x86, a variadic function with the attribute
+  `no_split_stack` can read wrong arguments.
+
+  A function with split stacks can run on a new stack segment, while its
+  arguments are on the old one.  Variadic functions therefore put the
+  address of these arguments into a register at their start, and
+  `va_start` uses this register (`ix86_va_start` in
+  gcc/config/i386/i386.cc).  It also does so in functions with this
+  attribute, which do not set the register, so it contains garbage.  In
+  64-bit code, only the arguments that are passed on the stack are wrong.
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* nosplit.c */
+  #include <stdarg.h>
+
+  /* The last argument is passed on the stack.  */
+  __attribute__((noipa, no_split_stack)) int
+  last (int n, ...)
+  {
+    va_list ap;
+    int res = 0;
+    va_start (ap, n);
+    while (n-- > 0)
+      res = va_arg (ap, int);
+    va_end (ap);
+    return res;
+  }
+
+  int
+  main (void)
+  {
+    if (last (6, 1, 2, 3, 4, 5, 6) != 6)
+      __builtin_abort ();
+  }
+  ```
+
+  ```
+  $ gcc -fsplit-stack nosplit.c
+  $ ./a.out
+  Aborted (core dumped)
+  ```
+
+  </details>
+
 - Internal error on PowerPC, fixed by commit [6991c2a2270]
 
   With -fsplit-stack and -fstack-clash-protection on 64-bit PowerPC, GCC
@@ -367,6 +419,149 @@ Their commands use the cross compilers of Debian and Ubuntu.
   during RTL pass: dwarf2
   clash.c: In function 'f':
   clash.c:20:1: internal compiler error: in dwarf2out_frame_debug_expr, at dwarf2cfi.cc:1844
+  ```
+
+  </details>
+
+- Wrong arguments after a jump on PowerPC, fixed by commit [a112b2072e5]
+
+  With -fsplit-stack and optimization on 64-bit PowerPC, a function can
+  get wrong arguments if another function ends with a call of it.
+
+  GCC turns such a call into a jump.  The arguments that do not fit into
+  registers then replace those of the calling function on the stack.  If
+  this function runs on a new stack segment, its arguments are on the old
+  one, but the called function looks for its arguments on the new one.
+  GCC does not take this into account (`rs6000_function_ok_for_sibcall` in
+  gcc/config/rs6000/rs6000-logue.cc).  The called function reads garbage,
+  or the program crashes.
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* tail.c */
+
+  /* The last argument is passed on the stack.  */
+  __attribute__((noipa)) int
+  last (int a, int b, int c, int d, int e, int f, int g, int h, int i)
+  {
+    return i;
+  }
+
+  /* The buffer needs a new stack segment.  The call is a jump.  */
+  __attribute__((noipa)) int
+  call (int a, int b, int c, int d, int e, int f, int g, int h, int i)
+  {
+    volatile char buf[20000];
+    buf[0] = 0;
+    return last (a, b, c, d, e, f, g, h, i);
+  }
+
+  int
+  main (void)
+  {
+    if (call (1, 2, 3, 4, 5, 6, 7, 8, 9) != 9)
+      __builtin_trap ();
+  }
+  ```
+
+  ```
+  $ powerpc64le-linux-gnu-gcc -O2 -fsplit-stack tail.c
+  $ qemu-ppc64le -L /usr/powerpc64le-linux-gnu a.out
+  qemu: uncaught target signal 5 (Trace/breakpoint trap) - core dumped
+  Trace/breakpoint trap (core dumped)
+  ```
+
+  </details>
+
+- Wrong arguments in small functions on PowerPC, fixed by commit
+  [8f6de667726]
+
+  With -fsplit-stack and optimization on 64-bit PowerPC, a function can
+  read wrong arguments if it has no stack frame and ends with a call of
+  another function, which GCC turns into a jump.
+
+  Since GCC 11, such a function also checks at its start whether the stack
+  segment has enough space, and it can continue on a new one.  Its
+  arguments on the stack are on the old segment then.  GCC only takes this
+  into account if the function has a frame (`emit_split_stack_prologue` in
+  gcc/config/rs6000/rs6000-logue.cc).
+
+  This is rare, because the function only gets a new segment if its caller
+  has already used up the old one.  That can happen if the caller was
+  compiled without -fsplit-stack, or if the program runs the function on
+  another stack, as the test program does.
+
+  All tested versions since GCC 11 have this bug (11.5 to 16.2 and trunk).
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* small.c */
+  #include <stdio.h>
+  #include <ucontext.h>
+
+  __attribute__((noipa)) void
+  print (int i)
+  {
+    printf ("%d\n", i);
+  }
+
+  /* This function has no stack frame, and i is passed on the stack.  */
+  __attribute__((noipa)) void
+  start (int a, int b, int c, int d, int e, int f, int g, int h, int i)
+  {
+    print (i);
+  }
+
+  /* Run start on another stack.  It allocates a segment, because this
+     stack is below the limit of the initial one.  */
+  int
+  main (void)
+  {
+    static char stack[100000];
+    static ucontext_t old, new;
+    getcontext (&new);
+    new.uc_stack.ss_sp = stack;
+    new.uc_stack.ss_size = sizeof (stack);
+    new.uc_link = &old;
+    makecontext (&new, (void (*) (void)) start, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9);
+    swapcontext (&old, &new);
+  }
+  ```
+
+  ```
+  $ powerpc64le-linux-gnu-gcc -O2 -fsplit-stack small.c
+  $ qemu-ppc64le -L /usr/powerpc64le-linux-gnu a.out
+  0
+  ```
+
+  </details>
+
+- Ignored option -fuse-ld on PowerPC, fixed by commit [c242a7dc4d9]
+
+  With -fsplit-stack on 64-bit PowerPC, GCC can ignore the option -fuse-ld
+  and link the program with gold.
+
+  If gold was available when GCC was built, GCC selects it for programs
+  with split stacks.  It adds the option -fuse-ld=gold after those of the
+  user, and the last one wins (`STACK_SPLIT_SPEC` in gcc/gcc.cc).
+
+  All tested versions that were built with gold have this bug (GCC 9.5 to
+  14.2 of Ubuntu 24.04, and trunk).  Newer packages of Debian and Ubuntu
+  were built without gold and do not select a linker.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```
+  $ powerpc64le-linux-gnu-gcc -fsplit-stack -fuse-ld=bfd -Wl,--version \
+      -x c /dev/null 2>/dev/null | head -1
+  GNU gold (GNU Binutils for Ubuntu 2.42) 1.16
   ```
 
   </details>
@@ -989,6 +1184,67 @@ Their commands use the cross compilers of Debian and Ubuntu.
 
   </details>
 
+- Overflow by register arguments on PowerPC, fixed by commit
+  [9719a0735fb]
+
+  With -fsplit-stack and optimization on big-endian 64-bit PowerPC, a
+  function can write beyond the end of its stack segment.
+
+  With this ABI (ELFv1), the frame of a function has space for the
+  arguments that it passes in registers, and the called function may store
+  them there.  If a function runs on a new stack segment and ends with a
+  call of another one, GCC turns this call into a jump.  The called
+  function then finds the frame of `__morestack`, which does not have this
+  space (PARAMS in libgcc/config/rs6000/morestack.S).  It stores its
+  arguments behind the end of the segment, and the program crashes or
+  overwrites other data.
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).
+  Little-endian programs are not affected, because their ABI (ELFv2) only
+  provides this space if arguments are passed on the stack.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* save.c */
+  __attribute__((noipa)) void
+  use (long *p)
+  {
+  }
+
+  /* This function stores its argument in the frame of its caller.  */
+  __attribute__((noipa)) void
+  store (long a)
+  {
+    use (&a);
+  }
+
+  /* The buffer needs a new stack segment.  The call is a jump.  */
+  __attribute__((noipa)) void
+  call (long a)
+  {
+    volatile char buf[2000000];
+    buf[0] = 0;
+    store (a);
+  }
+
+  int
+  main (void)
+  {
+    call (1);
+  }
+  ```
+
+  ```
+  $ powerpc64-linux-gnu-gcc -O2 -fsplit-stack save.c
+  $ qemu-ppc64 -L /usr/powerpc64-linux-gnu a.out
+  qemu: uncaught target signal 11 (Segmentation fault) - core dumped
+  Segmentation fault (core dumped)
+  ```
+
+  </details>
+
 - Crash of static programs with threads, fixed by commit [898194e079e]
 
   With -fsplit-stack and -static, a program crashes when it creates a
@@ -1038,7 +1294,11 @@ Their commands use the cross compilers of Debian and Ubuntu.
 [b7660453842]: https://github.com/olk/gcc/commit/b7660453842f325e25ea9fe642d2a9a8f8dcb37b
 [5eb75994e66]: https://github.com/olk/gcc/commit/5eb75994e66bad4a03a5865682d252c50d718ff0
 [e7a029f3489]: https://github.com/olk/gcc/commit/e7a029f348950cb924c0a08f8abead74a1bcc018
+[61f5d423731]: https://github.com/olk/gcc/commit/61f5d423731014817bb419efb2cab2847a67b5c3
 [6991c2a2270]: https://github.com/olk/gcc/commit/6991c2a22707eb41767c942079c0bbd7a906b2b1
+[a112b2072e5]: https://github.com/olk/gcc/commit/a112b2072e53be34ba372149e7cacb876911cc2f
+[8f6de667726]: https://github.com/olk/gcc/commit/8f6de667726e025516189d7f338c7cdb0626af60
+[c242a7dc4d9]: https://github.com/olk/gcc/commit/c242a7dc4d93e0a81ac0894e856b31949e5fad6c
 [6a61d6186d7]: https://github.com/olk/gcc/commit/6a61d6186d758989e95ae8c75870de3be0349cf7
 [df648c1f046]: https://github.com/olk/gcc/commit/df648c1f0467ea2df5d55475b2639210a6c00f1c
 [3d229c4ce33]: https://github.com/olk/gcc/commit/3d229c4ce335971369729512d5f2df2b84d7039b
@@ -1051,6 +1311,7 @@ Their commands use the cross compilers of Debian and Ubuntu.
 [2787b7cab93]: https://github.com/olk/gcc/commit/2787b7cab93852f3c67b2de0e5c3b18eb083a241
 [c84252d9844]: https://github.com/olk/gcc/commit/c84252d984446cf46f4c484efa149780ef81d1bc
 [479c8441f42]: https://github.com/olk/gcc/commit/479c8441f420d1b6ac0292db47cf2bbf26baeb9a
+[9719a0735fb]: https://github.com/olk/gcc/commit/9719a0735fb4280e0f88ddba65ca5142865e8f17
 [898194e079e]: https://github.com/olk/gcc/commit/898194e079e29e304e1753cd484049c295cbe384
 [glibc bug 32996]: https://sourceware.org/bugzilla/show_bug.cgi?id=32996
 
