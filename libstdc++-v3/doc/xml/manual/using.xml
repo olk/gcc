@@ -2483,7 +2483,8 @@ int main()
      Fibers are available for ELF systems on these processors: AArch64 (LP64),
      Alpha, 32-bit ARM (but not Thumb-1), LoongArch (64-bit), MIPS (o32 and n64,
      but not MIPS16 and microMIPS), PowerPC, RISC-V, S/390, SPARC (64-bit), and
-     x86 (32-bit, 64-bit and x32).  The macro
+     x86 (32-bit, 64-bit and x32).  They are also available for 64-bit programs
+     on macOS and AIX.  The macro
      <code>__cpp_lib_experimental_fiber_context</code> is defined if the header
      provides them.
    </para>
