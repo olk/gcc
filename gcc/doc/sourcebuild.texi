@@ -3184,8 +3184,9 @@ Target supports @option{--gc-sections}.
 @item gld
 Target uses GNU @command{ld}.
 
-@item gold
-Programs can be linked with the @command{gold} linker.
+@item gold_split_stack
+The @command{gold} linker can link programs that are compiled with
+@option{-fsplit-stack} and call code that is compiled without it.
 
 @item gnu_retain
 Target supports GNU retain.

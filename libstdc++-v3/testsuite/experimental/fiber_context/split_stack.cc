@@ -1,6 +1,6 @@
 // { dg-do run { target { c++20 && split_stack } } }
 // { dg-require-effective-target fiber_switch }
-// { dg-require-effective-target gold }
+// { dg-require-effective-target gold_split_stack }
 // { dg-options "-fsplit-stack -fuse-ld=gold -ffiber-stack-size=16KiB -lstdc++exp" }
 // { dg-additional-options "-fcf-protection=none" { target i?86-*-* x86_64-*-* } }
 // { dg-skip-if "gold rejects the large code model" { powerpc64le-*-* } { "-mcmodel=large" } { "" } }

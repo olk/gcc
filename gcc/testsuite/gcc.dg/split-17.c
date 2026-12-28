@@ -5,7 +5,7 @@
    function switch to a new stack segment, even when there is enough room.  */
 /* { dg-do run { target { { x86_64-*-* } && lp64 } } } */
 /* { dg-require-effective-target split_stack } */
-/* { dg-require-effective-target gold } */
+/* { dg-require-effective-target gold_split_stack } */
 /* { dg-options "-O2 -fsplit-stack -fuse-ld=gold -mcmodel=large" } */
 /* { dg-additional-options "-fcf-protection=none -mindirect-branch=keep" } */
 
