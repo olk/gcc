@@ -11,4 +11,4 @@ foo (void *from, void *to, void *value)
 }
 
 /* { dg-final { scan-assembler "leal\[ \t\]+\\.L\[0-9\]+@GOTOFF\\(%e\[a-z\]+\\), %eax" { target ia32 } } } */
-/* { dg-final { scan-assembler "leaq\[ \t\]+\\.L\[0-9\]+\\(%rip\\), %rax" { target { ! ia32 } } } } */
+/* { dg-final { scan-assembler "leaq\[ \t\]+\\.?L\[0-9\]+\\(%rip\\), %rax" { target { ! ia32 } } } } */

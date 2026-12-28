@@ -87,10 +87,11 @@ namespace experimental::inline concurrency_v2
     void
     __release_stack(span<byte>) noexcept;
 
-#if defined __x86_64__ || defined __i386__ || defined __aarch64__
+#if (defined __x86_64__ || defined __i386__ || defined __aarch64__) \
+      && !defined __APPLE__
     // Allocate a shadow stack of at least the given size.  There is a restore
     // token in the last word.  The result is empty if the program does not use
-    // shadow stacks.
+    // shadow stacks.  macOS does not have them.
 # define _GLIBCXX_FIBER_SHADOW_STACK 1
     span<byte>
     __allocate_shadow_stack(size_t);

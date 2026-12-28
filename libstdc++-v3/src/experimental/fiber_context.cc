@@ -40,7 +40,8 @@
 # endif
 #endif
 
-#if defined __x86_64__ || defined __i386__ || defined __aarch64__
+#if (defined __x86_64__ || defined __i386__ || defined __aarch64__) \
+      && !defined __APPLE__
 # define SHADOW_STACK 1
 # include <bits/functexcept.h>
 # include <system_error>
