@@ -1,6 +1,6 @@
 // SPARC cannot save the registers of the functions that ran out of stack, and
 // the program is killed before the signal is delivered.
-// { dg-do run { target { c++20 && { *-*-linux* && { ! sparc*-*-* } } } } }
+// { dg-do run { target { c++20 && { { *-*-linux* *-*-darwin* *-*-aix* } && { ! sparc*-*-* } } } } }
 // { dg-require-effective-target fiber_switch }
 // { dg-options "-lstdc++exp" }
 
@@ -35,7 +35,9 @@
 using std::experimental::fiber_context;
 
 char signal_stack[64 * 1024];
+char* highest;
 char* lowest;
+long page_size;
 
 void
 handler(int, siginfo_t* info, void*)
@@ -43,7 +45,11 @@ handler(int, siginfo_t* info, void*)
   // The fault is just below the last frame that was complete.  Some targets
   // (s390) give the address of the page only.
   auto addr = static_cast<char*>(info->si_addr);
-  _exit(addr < lowest && lowest - addr <= 2 * 4096 ? 0 : 1);
+  if (addr >= lowest || lowest - addr > 2 * 4096)
+    _exit(1);
+  // It is in the guard page, not somewhere below another stack.  The library
+  // rounds the size of the stack up.
+  _exit(highest - addr < __GCC_FIBER_STACK_SIZE + 2 * page_size ? 0 : 2);
 }
 
 [[gnu::noinline]]
@@ -63,6 +69,7 @@ recurse(int n)
 int
 main()
 {
+  page_size = sysconf(_SC_PAGESIZE);
   stack_t stack{};
   stack.ss_sp = signal_stack;
   stack.ss_size = sizeof(signal_stack);
@@ -74,14 +81,25 @@ main()
   VERIFY( sigaction(SIGSEGV, &action, nullptr) == 0 );
   VERIFY( sigaction(SIGBUS, &action, nullptr) == 0 );
 
-  fiber_context f([](fiber_context&& c) {
+  auto overflow = [](fiber_context&& c) {
+    char here;
+    highest = &here;
+    asm ("" : : "r" (&here) : "memory");
     recurse(__GCC_FIBER_STACK_SIZE / 256);
     return std::move(c);
-  });
+  };
+  // There is other memory on both sides of the stack in the middle.
+  fiber_context fibers[9];
+  for (fiber_context& f : fibers)
+    f = fiber_context(overflow);
+  fiber_context& f = fibers[4];
   f = std::move(f).resume();
 #ifdef __SPLIT_STACK__
   // The stack has grown.
   VERIFY( f.empty() );
+  for (fiber_context& other : fibers)
+    if (other)
+      std::experimental::unwind(std::move(other));
 #else
   VERIFY( false );
 #endif
