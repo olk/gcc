@@ -2952,6 +2952,27 @@ emit_vrsave_prologue (rs6000_stack_t *info, int save_regno,
   emit_insn (generate_set_vrsave (reg, info, 0));
 }
 
+/* Return whether a -fsplit-stack function needs the prologue that checks the
+   stack and calls __morestack.  INFO describes the frame of the function.  */
+
+static bool
+split_stack_check_needed_p (rs6000_stack_t *info)
+{
+  if (info->push_p)
+    return true;
+
+  /* We need the -fsplit-stack prologue for functions that make
+     tail calls.  Tail calls don't count against crtl->is_leaf.
+     Note that we are called inside a sequence.  get_insns will
+     just return that sequence, so instead we access the function
+     rtl with get_topmost_sequence.  */
+  for (rtx_insn *insn = get_topmost_sequence ()->first; insn;
+       insn = NEXT_INSN (insn))
+    if (CALL_P (insn))
+      return true;
+  return false;
+}
+
 /* Set up the arg pointer (r12) for -fsplit-stack code.  If __morestack was
    called, it left the arg pointer to the old stack in r29.  Otherwise, the
    arg pointer is the top of the current frame.  */
@@ -2979,7 +3000,7 @@ emit_split_stack_prologue (rs6000_stack_t *info, rtx_insn *sp_adjust,
 	emit_insn (gen_add3_insn (r12, frame_reg_rtx, GEN_INT (frame_off)));
     }
 
-  if (info->push_p)
+  if (split_stack_check_needed_p (info))
     {
       rtx r29 = gen_rtx_REG (Pmode, 29);
       rtx cr7 = gen_rtx_REG (CCUNSmode, CR7_REGNO);
@@ -5569,19 +5590,8 @@ rs6000_expand_split_stack_prologue (void)
 
   gcc_assert (flag_split_stack && reload_completed);
 
-  if (!info->push_p)
-    {
-      /* We need the -fsplit-stack prologue for functions that make
-	 tail calls.  Tail calls don't count against crtl->is_leaf.
-	 Note that we are called inside a sequence.  get_insns will
-	 just return that (as yet empty) sequence, so instead we
-	 access the function rtl with get_topmost_sequence.  */
-      for (insn = get_topmost_sequence ()->first; insn; insn = NEXT_INSN (insn))
-	if (CALL_P (insn))
-	  break;
-      if (!insn)
-	return;
-    }
+  if (!split_stack_check_needed_p (info))
+    return;
 
   if (global_regs[29])
     {
