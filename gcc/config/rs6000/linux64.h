@@ -187,6 +187,13 @@ extern int dot_symbols;
 # endif
 #endif
 
+/* gold can only adjust the split-stack checks of 64-bit code.  */
+#if DEFAULT_ARCH64_P
+# define STACK_SPLIT_LD_SPEC "%{!m32:-fuse-ld=gold}"
+#else
+# define STACK_SPLIT_LD_SPEC "%{m64:-fuse-ld=gold}"
+#endif
+
 #ifndef RS6000_BI_ARCH
 
 /* 64-bit PowerPC Linux always has a TOC.  */

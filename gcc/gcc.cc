@@ -784,9 +784,15 @@ proper position among the other output files.  */
    it is currently just stuffed into LINK_SPEC.  FIXME: This wrapping
    only works with GNU ld and gold.  */
 #ifdef HAVE_GOLD_NON_DEFAULT_SPLIT_STACK
-/* Use gold, unless the user selects a linker.  */
+/* Use gold, unless the user selects a linker.  config.h can define
+   STACK_SPLIT_LD_SPEC if gold supports split stacks only for some
+   multilibs.  */
+#ifndef STACK_SPLIT_LD_SPEC
+#define STACK_SPLIT_LD_SPEC "-fuse-ld=gold"
+#endif
 #define STACK_SPLIT_SPEC \
-  " %{fsplit-stack: %{!fuse-ld=*:-fuse-ld=gold} --wrap=pthread_create}"
+  " %{fsplit-stack: %{!fuse-ld=*:" STACK_SPLIT_LD_SPEC "}" \
+  " --wrap=pthread_create}"
 #else
 #define STACK_SPLIT_SPEC " %{fsplit-stack: --wrap=pthread_create}"
 #endif
