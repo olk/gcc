@@ -90,10 +90,12 @@ __splitstack_setcontext (void *context[NUMBER_OFFSETS])
 /* These functions are called whenever a program switches between
    stacks, and use nearly no stack space.  Tell the linker that they
    are split-stack code: it makes functions that call other code ask
-   for a lot of stack space every time they are entered.  */
+   for a lot of stack space every time they are entered.  The section
+   type is not written as @progbits, because @ starts a comment on
+   Arm.  */
 
-__asm__ (".section .note.GNU-split-stack,\"\",@progbits\n"
-	 "\t.section .note.GNU-no-split-stack,\"\",@progbits\n"
+__asm__ (".section .note.GNU-split-stack,\"\",%progbits\n"
+	 "\t.section .note.GNU-no-split-stack,\"\",%progbits\n"
 	 "\t.text");
 
 #endif /* defined (STACK_GUARD_VALUE) */
