@@ -62,6 +62,20 @@ hook_bool_bool_gcc_optionsp_false (bool, struct gcc_options *)
   return false;
 }
 
+/* Generic hook that takes (struct gcc_options *) and returns false.  */
+bool
+hook_bool_gcc_optionsp_false (struct gcc_options *)
+{
+  return false;
+}
+
+/* Generic hook that takes (struct gcc_options *) and returns true.  */
+bool
+hook_bool_gcc_optionsp_true (struct gcc_options *)
+{
+  return true;
+}
+
 /* Generic hook that takes (dwarf_call_frame_info, dw_cfi_oprnd_type &) and
    return false.  */
 bool hook_bool_dwcfi_dwcfioprndtyperef_false (dwarf_call_frame_info,

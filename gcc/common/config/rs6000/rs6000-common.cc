@@ -273,6 +273,14 @@ rs6000_supports_split_stack (bool report,
   return false;
 }
 
+/* The linkers can only adjust the stack checks of 64-bit code.  */
+
+static bool
+rs6000_linker_adjusts_split_stack (struct gcc_options *opts ATTRIBUTE_UNUSED)
+{
+  return TARGET_64BIT;
+}
+
 #undef TARGET_HANDLE_OPTION
 #define TARGET_HANDLE_OPTION rs6000_handle_option
 
@@ -284,5 +292,8 @@ rs6000_supports_split_stack (bool report,
 
 #undef TARGET_SUPPORTS_SPLIT_STACK
 #define TARGET_SUPPORTS_SPLIT_STACK rs6000_supports_split_stack
+
+#undef TARGET_LINKER_ADJUSTS_SPLIT_STACK
+#define TARGET_LINKER_ADJUSTS_SPLIT_STACK rs6000_linker_adjusts_split_stack
 
 struct gcc_targetm_common targetm_common = TARGETM_COMMON_INITIALIZER;

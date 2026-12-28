@@ -74,6 +74,18 @@ or error; if @var{report} is false, it must simply return a value",
  hook_bool_bool_gcc_optionsp_false)
 
 DEFHOOK
+(linker_adjusts_split_stack,
+ "Whether there is a linker for this target that changes the stack check of\n\
+a function that is compiled with @option{-fsplit-stack} if the function calls\n\
+code without split stacks, so that this code has enough stack space.  This\n\
+is only called if @code{TARGET_SUPPORTS_SPLIT_STACK} returns true for\n\
+@var{opts}.  The Go front end only turns on @option{-fsplit-stack} by default\n\
+if this hook returns true, because the runtime library of Go calls such code\n\
+on small stacks.  The default version of this hook returns false.",
+ bool, (struct gcc_options *opts),
+ hook_bool_gcc_optionsp_false)
+
+DEFHOOK
 (get_valid_option_values,
 "The hook is used for options that have a non-trivial list of\n\
 possible option values.  OPTION_CODE is option code of opt_code\n\

@@ -5512,6 +5512,16 @@ returns false.  If @var{report} is true, this function may issue a warning
 or error; if @var{report} is false, it must simply return a value
 @end deftypefn
 
+@deftypefn {Common Target Hook} bool TARGET_LINKER_ADJUSTS_SPLIT_STACK (struct gcc_options *@var{opts})
+Whether there is a linker for this target that changes the stack check of
+a function that is compiled with @option{-fsplit-stack} if the function calls
+code without split stacks, so that this code has enough stack space.  This
+is only called if @code{TARGET_SUPPORTS_SPLIT_STACK} returns true for
+@var{opts}.  The Go front end only turns on @option{-fsplit-stack} by default
+if this hook returns true, because the runtime library of Go calls such code
+on small stacks.  The default version of this hook returns false.
+@end deftypefn
+
 @deftypefn {Common Target Hook} {vec<const char *>} TARGET_GET_VALID_OPTION_VALUES (int @var{option_code}, const char *@var{prefix})
 The hook is used for options that have a non-trivial list of
 possible option values.  OPTION_CODE is option code of opt_code

@@ -2343,6 +2343,8 @@ i386_except_unwind_info (struct gcc_options *opts)
 
 #undef TARGET_SUPPORTS_SPLIT_STACK
 #define TARGET_SUPPORTS_SPLIT_STACK ix86_supports_split_stack
+#undef TARGET_LINKER_ADJUSTS_SPLIT_STACK
+#define TARGET_LINKER_ADJUSTS_SPLIT_STACK hook_bool_gcc_optionsp_true
 
 /* This table must be in sync with enum processor_type in i386.h.  */
 const char *const processor_names[] =

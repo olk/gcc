@@ -157,4 +157,7 @@ s390_supports_split_stack (bool report,
 #undef TARGET_SUPPORTS_SPLIT_STACK
 #define TARGET_SUPPORTS_SPLIT_STACK s390_supports_split_stack
 
+#undef TARGET_LINKER_ADJUSTS_SPLIT_STACK
+#define TARGET_LINKER_ADJUSTS_SPLIT_STACK hook_bool_gcc_optionsp_true
+
 struct gcc_targetm_common targetm_common = TARGETM_COMMON_INITIALIZER;

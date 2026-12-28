@@ -337,8 +337,11 @@ go_langhook_post_options (const char **pfilename ATTRIBUTE_UNUSED)
       && global_options.x_write_symbols == NO_DEBUG)
     global_options.x_write_symbols = PREFERRED_DEBUGGING_TYPE;
 
-  /* We turn on stack splitting if we can.  */
-  if (targetm_common.supports_split_stack (false, &global_options))
+  /* We turn on stack splitting if we can.  Goroutines then have small
+     stacks, so the linker must make sure that the C code that they call
+     has enough stack space.  */
+  if (targetm_common.supports_split_stack (false, &global_options)
+      && targetm_common.linker_adjusts_split_stack (&global_options))
     SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 			 flag_split_stack, 1);
 

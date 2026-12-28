@@ -3833,6 +3833,8 @@ generic code.
 
 @hook TARGET_SUPPORTS_SPLIT_STACK
 
+@hook TARGET_LINKER_ADJUSTS_SPLIT_STACK
+
 @hook TARGET_GET_VALID_OPTION_VALUES
 
 @node Miscellaneous Register Hooks

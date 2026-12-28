@@ -27,6 +27,8 @@ extern bool hook_bool_void_false (void);
 extern bool hook_bool_void_true (void);
 extern bool hook_bool_bool_false (bool);
 extern bool hook_bool_bool_gcc_optionsp_false (bool, struct gcc_options *);
+extern bool hook_bool_gcc_optionsp_false (struct gcc_options *);
+extern bool hook_bool_gcc_optionsp_true (struct gcc_options *);
 extern bool hook_bool_dwcfi_dwcfioprndtyperef_false (dwarf_call_frame_info,
 						     dw_cfi_oprnd_type &);
 extern bool hook_bool_FILEptr_dwcfiptr_false (FILE *, dw_cfi_ref);
