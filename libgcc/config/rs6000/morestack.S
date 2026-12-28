@@ -213,7 +213,7 @@ ENTRY0(__morestack)
 
 # Set __private_ss stack guard for the new stack.
 	ld %r12,NEWSTACKSIZE_SAVE(%r29)	# modified size
-	addi %r3,%r3,BACKOFF-PARAMS
+	addi %r3,%r3,BACKOFF
 	sub %r3,%r3,%r12
 # Note that a signal frame has $pc pointing at the instruction
 # where the signal occurred.  For something like a timer
