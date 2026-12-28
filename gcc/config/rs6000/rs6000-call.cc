@@ -2143,7 +2143,9 @@ rs6000_parm_needs_stack (cumulative_args_t args_so_far, tree type)
 }
 
 /* Return true if FUN has no prototype, has a variable argument
-   list, or passes any parameter in memory.  */
+   list, or passes any parameter in memory.  With ELFv1, also return true
+   if the parameters need more of the parameter save area than the part for
+   the general registers, even if all of them are passed in registers.  */
 
 bool
 rs6000_function_parms_need_stack (tree fun, bool incoming)
@@ -2206,7 +2208,9 @@ rs6000_function_parms_need_stack (tree fun, bool incoming)
 	  return true;
     }
 
-  return false;
+  /* With ELFv1, the parameters in floating-point and vector registers have
+     a place in the parameter save area, too.  */
+  return DEFAULT_ABI == ABI_AIX && args_so_far_v.words > GP_ARG_NUM_REG;
 }
 
 /* Return the size of the REG_PARM_STACK_SPACE are for FUN.  This is

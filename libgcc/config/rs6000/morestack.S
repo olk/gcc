@@ -26,11 +26,16 @@
 
 #include <auto-host.h>
 
+# The size of the frame header.  With ELFv1, this includes the
+# parameter save area, because a called function may always store its
+# register arguments there.  Besides the functions that are called
+# here, this can be a function that the caller of __morestack jumps to
+# at the end, when it runs on the new stack.
 #if _CALL_ELF == 2
 	.abiversion 2
 #define PARAMS 32
 #else
-#define PARAMS 48
+#define PARAMS 112
 #endif
 #define MORESTACK_FRAMESIZE	(PARAMS+96)
 #define R2_SAVE			-MORESTACK_FRAMESIZE+PARAMS-8
