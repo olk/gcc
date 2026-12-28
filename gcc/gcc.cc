@@ -784,7 +784,9 @@ proper position among the other output files.  */
    it is currently just stuffed into LINK_SPEC.  FIXME: This wrapping
    only works with GNU ld and gold.  */
 #ifdef HAVE_GOLD_NON_DEFAULT_SPLIT_STACK
-#define STACK_SPLIT_SPEC " %{fsplit-stack: -fuse-ld=gold --wrap=pthread_create}"
+/* Use gold, unless the user selects a linker.  */
+#define STACK_SPLIT_SPEC \
+  " %{fsplit-stack: %{!fuse-ld=*:-fuse-ld=gold} --wrap=pthread_create}"
 #else
 #define STACK_SPLIT_SPEC " %{fsplit-stack: --wrap=pthread_create}"
 #endif
