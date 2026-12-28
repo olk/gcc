@@ -1148,6 +1148,14 @@ rs6000_function_ok_for_sibcall (tree decl, tree exp)
   else
     fntype = TREE_TYPE (TREE_TYPE (CALL_EXPR_FN (exp)));
 
+  /* With -fsplit-stack, the stack arguments of the current function can be
+     on the old stack while the function runs on a new one.  The arguments of
+     a sibling call would replace them there, but the called function looks
+     for its arguments on the new stack.  */
+  if (cfun->machine->split_stack_arg_pointer != NULL_RTX
+      && rs6000_function_parms_need_stack (decl ? decl : fntype, false))
+    return false;
+
   /* We can't do it if the called function has more vector parameters
      than the current function; there's nowhere to put the VRsave code.  */
   if (TARGET_ALTIVEC_ABI

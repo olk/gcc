@@ -168,6 +168,7 @@ extern pad_direction rs6000_function_arg_padding (machine_mode mode,
 extern rtx rs6000_function_arg (cumulative_args_t, const function_arg_info &);
 extern rtx rs6000_darwin64_record_arg (CUMULATIVE_ARGS *, const_tree,
 				       bool, bool);
+extern bool rs6000_function_parms_need_stack (tree fun, bool incoming);
 extern rtx rs6000_internal_arg_pointer (void);
 
 extern void rs6000_init_builtins (void);

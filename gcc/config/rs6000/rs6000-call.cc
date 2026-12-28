@@ -2145,7 +2145,7 @@ rs6000_parm_needs_stack (cumulative_args_t args_so_far, tree type)
 /* Return true if FUN has no prototype, has a variable argument
    list, or passes any parameter in memory.  */
 
-static bool
+bool
 rs6000_function_parms_need_stack (tree fun, bool incoming)
 {
   tree fntype, result;
