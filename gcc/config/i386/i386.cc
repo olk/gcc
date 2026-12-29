@@ -25744,6 +25744,19 @@ x86_function_profiler (FILE *file, int labelno ATTRIBUTE_UNUSED)
   else if (flag_fentry)
     mcount_name = MCOUNT_NAME_BEFORE_PROLOGUE;
 
+  /* With -fsplit-stack, the address of the variadic arguments is in %r11 when
+     the prologue ends, and the profiler does not preserve it.  Push it twice to
+     keep the alignment.  The function has a frame pointer, so this does not
+     change the CFA.  In 32-bit code, the profiler preserves the register.  */
+  const bool save_r11
+    = (TARGET_64BIT
+       && !flag_fentry
+       && cfun->machine->split_stack_varargs_pointer != NULL_RTX);
+  if (save_r11)
+    fputs (ASSEMBLER_DIALECT == ASM_INTEL
+	   ? "\tpush\tr11\n\tpush\tr11\n"
+	   : "\tpushq\t%r11\n\tpushq\t%r11\n", file);
+
   if (TARGET_64BIT)
     {
 #ifndef NO_PROFILE_COUNTERS
@@ -25868,6 +25881,11 @@ x86_function_profiler (FILE *file, int labelno ATTRIBUTE_UNUSED)
 #endif
       x86_print_call_or_nop (file, mcount_name, label);
     }
+
+  if (save_r11)
+    fputs (ASSEMBLER_DIALECT == ASM_INTEL
+	   ? "\tpop\tr11\n\tpop\tr11\n"
+	   : "\tpopq\t%r11\n\tpopq\t%r11\n", file);
 
   if (fentry_section_p)
     {
