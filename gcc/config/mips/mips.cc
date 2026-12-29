@@ -67,6 +67,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "rtl-iter.h"
 #include "flags.h"
 #include "opts.h"
+#include "debug.h"
 
 /* This file should be included last.  */
 #include "target-def.h"
@@ -21891,6 +21892,46 @@ mips_trampoline_init (rtx m_tramp, tree fndecl, rtx chain_value)
   emit_insn (gen_clear_cache (addr, end_addr));
 }
 
+/* If this is the first call of _mcount, it can go through the dynamic loader,
+   which changes the static chain register.  Output code that saves it on the
+   stack if SAVE_P and that restores it otherwise.  */
+
+static void
+mips_output_profiler_regs (FILE *file, bool save_p)
+{
+  const char *op, *sp = reg_names[STACK_POINTER_REGNUM];
+  int size = TARGET_NEWABI ? 2 * UNITS_PER_WORD : 4 * UNITS_PER_WORD;
+
+  if (!cfun->static_chain_decl)
+    return;
+
+  if (save_p)
+    {
+      fprintf (file, "\t%s\t%s,%s,%d\n",
+	       Pmode == DImode ? "dsubu" : "subu", sp, sp, size);
+      if (!frame_pointer_needed && dwarf2out_do_cfi_asm ())
+	fprintf (file, "\t.cfi_adjust_cfa_offset %d\n", size);
+      op = TARGET_64BIT ? "sd" : "sw";
+    }
+  else
+    op = TARGET_64BIT ? "ld" : "lw";
+
+  fprintf (file, "\t%s\t%s,0(%s)\n", op, reg_names[STATIC_CHAIN_REGNUM], sp);
+  /* The assembler restores $gp relative to the stack pointer that the
+     function has without these words.  */
+  if (!TARGET_NEWABI && TARGET_ABICALLS_PIC2)
+    fprintf (file, "\t%s\t%s,%d(%s)\n", op, reg_names[PIC_OFFSET_TABLE_REGNUM],
+	     2 * UNITS_PER_WORD, sp);
+
+  if (!save_p)
+    {
+      fprintf (file, "\t%s\t%s,%s,%d\n",
+	       Pmode == DImode ? "daddu" : "addu", sp, sp, size);
+      if (!frame_pointer_needed && dwarf2out_do_cfi_asm ())
+	fprintf (file, "\t.cfi_adjust_cfa_offset -%d\n", size);
+    }
+}
+
 /* Implement FUNCTION_PROFILER.  */
 
 void mips_function_profiler (FILE *file)
@@ -21908,10 +21949,6 @@ void mips_function_profiler (FILE *file)
   mips_push_asm_switch (&mips_noat);
   fprintf (file, "\tmove\t%s,%s\t\t# save current return address\n",
 	   reg_names[AT_REGNUM], reg_names[RETURN_ADDR_REGNUM]);
-  /* _mcount treats $2 as the static chain register.  */
-  if (cfun->static_chain_decl != NULL)
-    fprintf (file, "\tmove\t%s,%s\n", reg_names[2],
-	     reg_names[STATIC_CHAIN_REGNUM]);
   if (TARGET_MCOUNT_RA_ADDRESS)
     {
       /* If TARGET_MCOUNT_RA_ADDRESS load $12 with the address of the
@@ -21925,6 +21962,7 @@ void mips_function_profiler (FILE *file)
 		 cfun->machine->frame.ra_fp_offset,
 		 reg_names[STACK_POINTER_REGNUM]);
     }
+  mips_output_profiler_regs (file, true);
   if (!TARGET_NEWABI)
     fprintf (file,
 	     "\t%s\t%s,%s,%d\t\t# _mcount pops 2 words from  stack\n",
@@ -21938,10 +21976,7 @@ void mips_function_profiler (FILE *file)
   else
     fprintf (file, "\tjal\t_mcount\n");
   mips_pop_asm_switch (&mips_noat);
-  /* _mcount treats $2 as the static chain register.  */
-  if (cfun->static_chain_decl != NULL)
-    fprintf (file, "\tmove\t%s,%s\n", reg_names[STATIC_CHAIN_REGNUM],
-	     reg_names[2]);
+  mips_output_profiler_regs (file, false);
 }
 
 /* Implement TARGET_SHIFT_TRUNCATION_MASK.  We want to keep the default
