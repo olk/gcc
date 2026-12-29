@@ -2088,7 +2088,8 @@ FP_ASM_SPEC "\
    incoming arguments, the static chain pointer, or the frame pointer.
    The epilogue temporary mustn't conflict with the return registers,
    the PIC call register ($25), the frame pointer, the EH stack adjustment,
-   or the EH data registers.
+   the EH data registers, or the registers that pass the arguments and the
+   static chain of a sibling call.
 
    If we're generating interrupt handlers, we use K0 as a temporary register
    in prologue/epilogue code.  */
@@ -2103,7 +2104,7 @@ FP_ASM_SPEC "\
 #define MIPS_EPILOGUE_TEMP_REGNUM		\
   (cfun->machine->interrupt_handler_p		\
    ? K0_REG_NUM					\
-   : GP_REG_FIRST + (TARGET_MIPS16 ? 6 : 8))
+   : GP_REG_FIRST + (TARGET_MIPS16 ? 6 : 12))
 
 #define MIPS16_PIC_TEMP gen_rtx_REG (Pmode, MIPS16_PIC_TEMP_REGNUM)
 #define MIPS_PROLOGUE_TEMP(MODE) gen_rtx_REG (MODE, MIPS_PROLOGUE_TEMP_REGNUM)
