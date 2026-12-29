@@ -18342,10 +18342,17 @@ Generate code to automatically split the stack before it overflows.
 The resulting program has a discontiguous stack which can only
 overflow if the program is unable to allocate any more memory.  This
 is most useful when running threaded programs, as it is no longer
-necessary to calculate a good stack size to use for each thread.  This
-is currently only implemented for the x86 targets running
-GNU/Linux.  The option turns off @option{-fstack-check}, which touches
-the stack beyond the end of a stack segment.
+necessary to calculate a good stack size to use for each thread.
+
+This is implemented for GNU/Linux with the GNU C library on these
+processors: AArch64 (LP64), Alpha, 32-bit Arm (ARMv6K and later, but not
+Thumb-1), LoongArch (64-bit), MIPS (o32 and n64, but not MIPS16 and
+microMIPS), PowerPC, RISC-V (but not with 16 registers), S/390, SPARC
+(64-bit) and x86.  The option turns off @option{-fstack-check}, which
+touches the stack beyond the end of a stack segment.  The memory of a
+new segment is not executable, so the address of a nested function does
+not work there if it needs a trampoline on the stack
+(@pxref{Nested Functions}).
 
 When code compiled with @option{-fsplit-stack} calls code compiled
 without @option{-fsplit-stack}, there may not be much stack space
@@ -18354,9 +18361,13 @@ including library code, with @option{-fsplit-stack} is not an option,
 then the linker can fix up these calls so that the code compiled
 without @option{-fsplit-stack} always has a large stack.  Support for
 this is implemented in the gold linker in GNU Binutils release 2.21
-and later.  The linker reports an error if such a function starts with
-an @code{ENDBR} instruction, as with @option{-fcf-protection=branch} and
+and later, but only for x86, 64-bit PowerPC and S/390.  The linker
+reports an error if such a function starts with an @code{ENDBR}
+instruction, as with @option{-fcf-protection=branch} and
 @option{-fcf-protection=full} on x86.
+
+Without such a linker, there is only space for the dynamic loader, the
+C++ runtime library and other functions that need a few kilobytes.
 
 If the program runs with a shadow stack (see @option{-fcf-protection}),
 only the normal stack grows, so a small stack still limits the number of
