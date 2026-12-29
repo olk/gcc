@@ -842,6 +842,25 @@ is_host_cpu_not_armv8_base (int argc, const char **argv)
   return "";
 }
 
+/* -fsplit-stack uses a field in the TCB that glibc does not use.  */
+
+static bool
+aarch64_supports_split_stack (bool report,
+			      struct gcc_options *opts ATTRIBUTE_UNUSED)
+{
+#ifdef TARGET_THREAD_SPLIT_STACK_OFFSET
+  if (OPTION_GLIBC_P (opts) && opts->x_aarch64_abi == AARCH64_ABI_LP64)
+    return true;
+#endif
+
+  if (report)
+    error ("%<-fsplit-stack%> currently only supported on GNU/Linux with the LP64 ABI");
+  return false;
+}
+
+#undef TARGET_SUPPORTS_SPLIT_STACK
+#define TARGET_SUPPORTS_SPLIT_STACK aarch64_supports_split_stack
+
 struct gcc_targetm_common targetm_common = TARGETM_COMMON_INITIALIZER;
 
 #undef AARCH64_CPU_NAME_LENGTH

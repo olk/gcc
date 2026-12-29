@@ -217,6 +217,13 @@
     ;; Scratch registers used in frame layout.
     (IP0_REGNUM         16)
     (IP1_REGNUM         17)
+    ;; The address of the arguments on the stack in variadic functions with
+    ;; -fsplit-stack.  The prologue must not change it.
+    (SPLIT_STACK_ARGP_REGNUM 9)
+    ;; The parameters of __morestack.
+    (SPLIT_STACK_SP_REGNUM 10)
+    (SPLIT_STACK_ARGS_SIZE_REGNUM 11)
+    (SPLIT_STACK_RETURN_REGNUM 12)
     (FP_REGNUM		29)
     (LR_REGNUM          30)
   ]
@@ -418,6 +425,7 @@
     UNSPECV_GCSSS2		; Represent GCSSS2 Xt.
     UNSPECV_TAG_SPACE		; Represent MTE tag memory space.
     UNSPECV_FIBER_JUMP		; Represent a jump to another fiber.
+    UNSPECV_SPLIT_STACK_CALL	; Represent a jump to __morestack.
     UNSPECV_TSTART		; Represent transaction start.
     UNSPECV_TCOMMIT		; Represent transaction commit.
     UNSPECV_TCANCEL		; Represent transaction cancel.
@@ -8748,6 +8756,55 @@
   [(set_attr "type" "multiple")
    (set_attr "length" "48")
    (set_attr "sls_length" "retbr")]
+)
+
+;; -fsplit-stack support.
+
+(define_expand "split_stack_prologue"
+  [(const_int 0)]
+  ""
+{
+  aarch64_expand_split_stack_prologue ();
+  DONE;
+})
+
+;; If there are operand 0 bytes available on the stack, jump to operand 1.
+(define_expand "split_stack_space_check"
+  [(match_operand 0)
+   (match_operand 1)]
+  ""
+{
+  aarch64_split_stack_space_check (operands[0], operands[1]);
+  DONE;
+})
+
+;; Jump to __morestack, which continues the function behind this insn on a new
+;; stack segment.  The function then returns to __morestack.  A BL instruction
+;; would add an address to the guarded control stack that nothing removes.
+(define_insn "aarch64_split_stack_call"
+  [(set (reg:DI LR_REGNUM)
+	(unspec_volatile:DI
+	  [(match_operand:DI 0 "aarch64_call_insn_operand" "Usf")
+	   (reg:DI SPLIT_STACK_SP_REGNUM)
+	   (reg:DI SPLIT_STACK_ARGS_SIZE_REGNUM)
+	   (reg:DI LR_REGNUM)]
+	  UNSPECV_SPLIT_STACK_CALL))
+   (clobber (reg:DI SPLIT_STACK_SP_REGNUM))
+   (clobber (reg:DI SPLIT_STACK_ARGS_SIZE_REGNUM))
+   (clobber (reg:DI SPLIT_STACK_RETURN_REGNUM))
+   (clobber (reg:DI R13_REGNUM))
+   (clobber (reg:DI R14_REGNUM))
+   (clobber (reg:DI IP0_REGNUM))
+   (clobber (reg:DI IP1_REGNUM))
+   (clobber (reg:CC CC_REGNUM))]
+  ""
+  {
+    if (aarch_bti_enabled ())
+      return "adr\tx12, .+8\;b\t%c0\;hint\t34 // bti c";
+    return "adr\tx12, .+8\;b\t%c0";
+  }
+  [(set_attr "type" "multiple")
+   (set_attr "length" "12")]
 )
 
 ;; BTI <target> instructions

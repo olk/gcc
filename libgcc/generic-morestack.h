@@ -87,6 +87,9 @@ register char *thread_pointer __asm__ ("r2");
 #elif defined __s390x__
 #define STACK_GUARD_VALUE \
   (*(void **) ((char *) __builtin_thread_pointer () + 0x38))
+#elif defined __aarch64__ && defined __LP64__
+#define STACK_GUARD_VALUE \
+  (*(void **) ((char *) __builtin_thread_pointer () + 8))
 #endif
 
 /* The offsets into the arrays used by __splitstack_getcontext and

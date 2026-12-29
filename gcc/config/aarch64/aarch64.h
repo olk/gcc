@@ -1274,6 +1274,11 @@ typedef struct GTY (()) machine_function
 
   /* The Procedure Call Standard for the function.  */
   enum arm_pcs pcs;
+
+  /* With -fsplit-stack, a pseudo register that points to the arguments on the
+     stack, or null if the function does not use va_start.  These arguments
+     can be on another stack segment.  */
+  rtx split_stack_varargs_pointer;
 } machine_function;
 #endif
 #endif

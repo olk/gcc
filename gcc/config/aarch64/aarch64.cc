@@ -11029,6 +11029,9 @@ aarch64_allocate_and_probe_stack_space (rtx temp1, rtx temp2,
 void
 aarch64_extra_live_on_entry (bitmap regs)
 {
+  if (cfun->machine->split_stack_varargs_pointer)
+    bitmap_set_bit (regs, SPLIT_STACK_ARGP_REGNUM);
+
   if (TARGET_ZA)
     {
       bitmap_set_bit (regs, LOWERING_REGNUM);
@@ -11453,6 +11456,157 @@ aarch64_expand_prologue (void)
       if (guard_label)
 	emit_label (guard_label);
     }
+}
+
+/* -fsplit-stack support.  */
+
+/* A SYMBOL_REF for __morestack.  */
+static GTY(()) rtx morestack_ref;
+
+/* Functions with a frame of at most this size compare the stack pointer with
+   the limit without subtracting the size first.  BACKOFF in
+   libgcc/config/aarch64/morestack.S includes this space.  */
+#define SPLIT_STACK_AVAILABLE 256
+
+/* Load the stack limit of the current thread into DEST.  */
+
+static void
+aarch64_load_split_stack_limit (rtx dest)
+{
+#ifdef TARGET_THREAD_SPLIT_STACK_OFFSET
+  emit_insn (gen_aarch64_load_tp_hard (dest));
+  rtx addr = plus_constant (DImode, dest, TARGET_THREAD_SPLIT_STACK_OFFSET);
+  emit_move_insn (dest, gen_rtx_MEM (DImode, addr));
+#else
+  (void) dest;
+  gcc_unreachable ();
+#endif
+}
+
+/* Emit the stack check of a function with -fsplit-stack.  It goes before the
+   normal prologue.  If there is not enough stack, __morestack continues the
+   function on a new segment, to which it copies the arguments.  */
+
+void
+aarch64_expand_split_stack_prologue (void)
+{
+  poly_int64 frame_size = cfun->machine->frame.frame_size;
+
+  gcc_assert (flag_split_stack && reload_completed);
+
+  /* va_start needs the address of the arguments on the stack.  The variadic
+     ones are not copied to a new segment.  */
+  if (cfun->machine->split_stack_varargs_pointer)
+    emit_move_insn (gen_rtx_REG (DImode, SPLIT_STACK_ARGP_REGNUM),
+		    stack_pointer_rtx);
+
+  if (known_eq (frame_size, 0))
+    return;
+
+  /* __morestack does not preserve these registers and states.  */
+  switch (fndecl_abi (cfun->decl).id ())
+    {
+    case ARM_PCS_SVE:
+      sorry ("%qs for functions with SVE arguments or results",
+	     "-fsplit-stack");
+      return;
+    case ARM_PCS_PRESERVE_NONE:
+      sorry ("%qs for functions with the %qs attribute", "-fsplit-stack",
+	     "preserve_none");
+      return;
+    default:
+      break;
+    }
+  if (aarch64_cfun_incoming_pstate_sm () != AARCH64_ISA_MODE_SM_OFF
+      || aarch64_cfun_incoming_pstate_za () != 0
+      || aarch64_cfun_shared_flags ("zt0") != 0)
+    {
+      sorry ("%qs for functions with a streaming interface or shared SME state",
+	     "-fsplit-stack");
+      return;
+    }
+
+  aarch64_isa_mode force_isa_mode = 0;
+  if (aarch64_cfun_enables_pstate_sm ())
+    force_isa_mode = AARCH64_ISA_MODE_SM_ON;
+
+  if (morestack_ref == NULL_RTX)
+    {
+      morestack_ref = gen_rtx_SYMBOL_REF (DImode, "__morestack");
+      SYMBOL_REF_FLAGS (morestack_ref) |= (SYMBOL_FLAG_LOCAL
+					   | SYMBOL_FLAG_FUNCTION);
+    }
+
+  /* The argument registers, X8, the static chain and X9 can be in use.  */
+  rtx limit = gen_rtx_REG (DImode, IP0_REGNUM);
+  rtx temp = gen_rtx_REG (DImode, IP1_REGNUM);
+  rtx requested = gen_rtx_REG (DImode, SPLIT_STACK_SP_REGNUM);
+  rtx args_size = gen_rtx_REG (DImode, SPLIT_STACK_ARGS_SIZE_REGNUM);
+
+  bool small_p = known_le (frame_size, SPLIT_STACK_AVAILABLE);
+  if (!small_p)
+    aarch64_add_offset (DImode, requested, stack_pointer_rtx, -frame_size,
+			limit, temp, force_isa_mode, false);
+  aarch64_load_split_stack_limit (limit);
+
+  rtx_code_label *enough = gen_label_rtx ();
+  rtx cc_reg = aarch64_gen_compare_reg (GEU, small_p ? stack_pointer_rtx
+						     : requested, limit);
+  rtx x = gen_rtx_GEU (VOIDmode, cc_reg, const0_rtx);
+  x = gen_rtx_IF_THEN_ELSE (VOIDmode, x, gen_rtx_LABEL_REF (VOIDmode, enough),
+			    pc_rtx);
+  rtx_insn *insn = emit_jump_insn (gen_rtx_SET (pc_rtx, x));
+  JUMP_LABEL (insn) = enough;
+  LABEL_NUSES (enough)++;
+  add_reg_br_prob_note (insn, profile_probability::very_likely ());
+
+  if (small_p)
+    aarch64_add_offset (DImode, requested, stack_pointer_rtx, -frame_size,
+			limit, temp, force_isa_mode, false);
+  emit_move_insn (args_size, gen_int_mode (crtl->args.size, DImode));
+  emit_insn (gen_aarch64_split_stack_call (morestack_ref));
+
+  emit_label (enough);
+}
+
+/* Emit the stack check of a dynamic allocation with -fsplit-stack.  Jump to
+   LABEL if there are SIZE bytes available on the stack.  */
+
+void
+aarch64_split_stack_space_check (rtx size, rtx label)
+{
+  rtx limit = gen_reg_rtx (DImode);
+  aarch64_load_split_stack_limit (limit);
+  rtx requested = expand_simple_binop (DImode, MINUS, stack_pointer_rtx, size,
+				       NULL_RTX, 1, OPTAB_WIDEN);
+  emit_cmp_and_jump_insns (requested, limit, GEU, NULL_RTX, DImode, 1, label);
+}
+
+/* Return a register with the address of the arguments on the stack, for
+   va_start.  With -fsplit-stack, they can be on another segment, and the
+   prologue passes their address in a hard register.  */
+
+static rtx
+aarch64_varargs_pointer (void)
+{
+  if (!flag_split_stack
+      || lookup_attribute ("no_split_stack", DECL_ATTRIBUTES (cfun->decl)))
+    return virtual_incoming_args_rtx;
+
+  if (!cfun->machine->split_stack_varargs_pointer)
+    {
+      rtx reg = gen_reg_rtx (DImode);
+      cfun->machine->split_stack_varargs_pointer = reg;
+
+      start_sequence ();
+      emit_move_insn (reg, gen_rtx_REG (DImode, SPLIT_STACK_ARGP_REGNUM));
+      rtx_insn *seq = end_sequence ();
+
+      push_topmost_sequence ();
+      emit_insn_after (seq, entry_of_function ());
+      pop_topmost_sequence ();
+    }
+  return cfun->machine->split_stack_varargs_pointer;
 }
 
 /* Return TRUE if we can use a simple_return insn.
@@ -24193,7 +24347,7 @@ aarch64_expand_builtin_va_start (tree valist, rtx nextarg)
   /* Emit code to initialize STACK, which points to the next varargs stack
      argument.  CUM->AAPCS_STACK_SIZE gives the number of stack words used
      by named arguments.  STACK is 8-byte aligned.  */
-  t = make_tree (TREE_TYPE (stack), virtual_incoming_args_rtx);
+  t = make_tree (TREE_TYPE (stack), aarch64_varargs_pointer ());
   if (cum->aapcs_stack_size > 0)
     t = fold_build_pointer_plus_hwi (t, cum->aapcs_stack_size * UNITS_PER_WORD);
   t = build2 (MODIFY_EXPR, TREE_TYPE (stack), stack, t);
@@ -34043,6 +34197,9 @@ void
 aarch64_file_end_indicate_exec_stack ()
 {
   file_end_indicate_exec_stack ();
+
+  if (flag_split_stack)
+    file_end_indicate_split_stack ();
 
   /* Check whether the current assembler supports AEABI build attributes, if
      not fallback to .note.gnu.property section.  */
