@@ -62,6 +62,9 @@
   ;; Stack protector
   UNSPEC_SSP_SET
   UNSPEC_SSP_TEST
+
+  ;; Split stack
+  UNSPEC_SPLIT_STACK_ARGP
 ])
 
 ;; UNSPEC_VOLATILE:
@@ -88,7 +91,20 @@
   UNSPECV_LL		; load-locked
   UNSPECV_SC		; store-conditional
   UNSPECV_CMPXCHG
+  UNSPECV_SPLIT_STACK_CALL ; jump to __morestack
 ])
+
+;; Registers for -fsplit-stack.
+(define_constants
+  [;; The address of the arguments on the stack in variadic functions.  The
+   ;; prologue must not change it.
+   (SPLIT_STACK_ARGP_REGNUM 8)
+   ;; The parameters of __morestack.
+   (SPLIT_STACK_SP_REGNUM 22)
+   (SPLIT_STACK_ARGS_SIZE_REGNUM 23)
+   (SPLIT_STACK_RETURN_REGNUM 24)
+  ]
+)
 
 ;; On non-BWX targets, CQImode must be handled the similarly to HImode
 ;; when generating reloads.
@@ -5363,6 +5379,64 @@
   alpha_expand_epilogue ();
   DONE;
 })
+
+;; -fsplit-stack support.
+
+(define_expand "split_stack_prologue"
+  [(const_int 0)]
+  "TARGET_ABI_OSF"
+{
+  alpha_expand_split_stack_prologue ();
+  DONE;
+})
+
+;; If there are operand 0 bytes available on the stack, jump to operand 1.
+(define_expand "split_stack_space_check"
+  [(match_operand 0)
+   (match_operand 1)]
+  "TARGET_ABI_OSF"
+{
+  alpha_split_stack_space_check (operands[0], operands[1]);
+  DONE;
+})
+
+;; Set the register for va_start to the address of the arguments on the stack.
+;; This is not a simple move, because the function stores the arguments that it
+;; gets in registers below this address, relative to the stack pointer or the
+;; frame pointer.  Alias analysis must not conclude that va_arg cannot read
+;; them.
+(define_insn "alpha_split_stack_argp"
+  [(set (reg:DI SPLIT_STACK_ARGP_REGNUM)
+	(unspec:DI [(reg:DI 30)] UNSPEC_SPLIT_STACK_ARGP))]
+  "TARGET_ABI_OSF"
+  "mov $30,$8"
+  [(set_attr "type" "ilog")])
+
+;; Jump to __morestack, which continues the function behind this insn on a new
+;; stack segment.  The function then returns to __morestack.  A JSR instruction
+;; would add an address to the prediction stack that no return uses.
+(define_insn "alpha_split_stack_call"
+  [(set (reg:DI 26)
+	(unspec_volatile:DI [(match_operand:DI 0 "symbolic_operand" "s")
+			     (reg:DI SPLIT_STACK_SP_REGNUM)
+			     (reg:DI SPLIT_STACK_ARGS_SIZE_REGNUM)
+			     (reg:DI 26)
+			     (reg:DI 29)]
+			    UNSPECV_SPLIT_STACK_CALL))
+   (clobber (reg:DI SPLIT_STACK_SP_REGNUM))
+   (clobber (reg:DI SPLIT_STACK_ARGS_SIZE_REGNUM))
+   (clobber (reg:DI SPLIT_STACK_RETURN_REGNUM))
+   (clobber (reg:DI 0))
+   (clobber (reg:DI 27))]
+  "TARGET_ABI_OSF"
+{
+  if (TARGET_EXPLICIT_RELOCS)
+    return "ldq $27,%0($29)\t\t!literal!%#\;jmp $24,($27),%0\t\t!lituse_jsr!%#";
+  else
+    return "jmp $24,%0";
+}
+  [(set_attr "type" "multi")
+   (set_attr "length" "8")])
 
 (define_expand "builtin_longjmp"
   [(use (match_operand:DI 0 "register_operand" "r"))]

@@ -50,4 +50,8 @@ along with GCC; see the file COPYING3.  If not see
 #define LIB_SPEC \
 "%{pthread:-lpthread} %{shared:-lc}%{!shared:%{profile:-lc_p}%{!profile:-lc}} "
 
-#define TARGET_ASM_FILE_END file_end_indicate_exec_stack
+#define TARGET_ASM_FILE_END alpha_linux_file_end
+
+/* The offset of the stack limit for -fsplit-stack from the thread pointer.
+   This is tcbhead_t.private of glibc, which glibc does not use.  */
+#define TARGET_THREAD_SPLIT_STACK_OFFSET 8

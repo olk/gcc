@@ -1,0 +1,2 @@
+# Makefile fragment to support -fsplit-stack for Alpha.
+LIB2ADD_ST += $(srcdir)/config/alpha/morestack.S

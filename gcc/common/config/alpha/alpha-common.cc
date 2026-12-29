@@ -79,6 +79,25 @@ alpha_handle_option (struct gcc_options *opts,
   return true;
 }
 
+/* Implement TARGET_SUPPORTS_SPLIT_STACK.  -fsplit-stack uses a field in the TCB
+   that glibc does not use.  Without FP registers, a variadic function stores
+   its arguments in another way than __morestack.  */
+
+static bool
+alpha_supports_split_stack (bool report,
+			    struct gcc_options *opts ATTRIBUTE_UNUSED)
+{
+#ifdef TARGET_THREAD_SPLIT_STACK_OFFSET
+  if (OPTION_GLIBC_P (opts) && (opts->x_target_flags & MASK_FPREGS) != 0)
+    return true;
+#endif
+
+  if (report)
+    error ("%<-fsplit-stack%> currently only supported on GNU/Linux "
+	   "with floating-point registers");
+  return false;
+}
+
 #undef TARGET_DEFAULT_TARGET_FLAGS
 #define TARGET_DEFAULT_TARGET_FLAGS \
   (TARGET_DEFAULT | TARGET_CPU_DEFAULT | TARGET_DEFAULT_EXPLICIT_RELOCS)
@@ -90,5 +109,8 @@ alpha_handle_option (struct gcc_options *opts,
 
 #undef TARGET_OPTION_OPTIMIZATION_TABLE
 #define TARGET_OPTION_OPTIMIZATION_TABLE alpha_option_optimization_table
+
+#undef TARGET_SUPPORTS_SPLIT_STACK
+#define TARGET_SUPPORTS_SPLIT_STACK alpha_supports_split_stack
 
 struct gcc_targetm_common targetm_common = TARGETM_COMMON_INITIALIZER;

@@ -5615,6 +5615,11 @@ struct GTY(()) machine_function
   /* For VMS condition handlers.  */
   bool uses_condition_handler;
 
+  /* With -fsplit-stack, a pseudo register that points to the arguments on the
+     stack, or null if the function does not use va_start.  These arguments can
+     be on another stack segment.  */
+  rtx split_stack_varargs_pointer;
+
   /* Linkage entries.  */
   hash_map<nofree_string_hash, alpha_links *> *links;
 };
@@ -6983,6 +6988,48 @@ alpha_setup_incoming_varargs (cumulative_args_t pcum,
 #endif
 }
 
+/* Return true if the current function can run on a split stack.  */
+
+static bool
+alpha_split_stack_p (void)
+{
+  return (flag_split_stack
+	  && !lookup_attribute ("no_split_stack",
+				DECL_ATTRIBUTES (cfun->decl)));
+}
+
+/* Return a register with the address of the arguments on the stack, for
+   va_start.  With -fsplit-stack, they can be on another segment, and the
+   prologue passes their address in a hard register.  */
+
+static rtx
+alpha_split_stack_varargs_pointer (void)
+{
+  if (!cfun->machine->split_stack_varargs_pointer)
+    {
+      rtx reg = gen_reg_rtx (DImode);
+      cfun->machine->split_stack_varargs_pointer = reg;
+
+      start_sequence ();
+      emit_move_insn (reg, gen_rtx_REG (DImode, SPLIT_STACK_ARGP_REGNUM));
+      rtx_insn *seq = end_sequence ();
+
+      push_topmost_sequence ();
+      emit_insn_after (seq, entry_of_function ());
+      pop_topmost_sequence ();
+    }
+  return cfun->machine->split_stack_varargs_pointer;
+}
+
+/* Implement TARGET_EXTRA_LIVE_ON_ENTRY.  */
+
+static void
+alpha_extra_live_on_entry (bitmap regs)
+{
+  if (cfun->machine->split_stack_varargs_pointer)
+    bitmap_set_bit (regs, SPLIT_STACK_ARGP_REGNUM);
+}
+
 static void
 alpha_va_start (tree valist, rtx nextarg ATTRIBUTE_UNUSED)
 {
@@ -7027,7 +7074,15 @@ alpha_va_start (tree valist, rtx nextarg ATTRIBUTE_UNUSED)
       offset_field = build3 (COMPONENT_REF, TREE_TYPE (offset_field),
 			     valist, offset_field, NULL_TREE);
 
-      t = make_tree (ptr_type_node, virtual_incoming_args_rtx);
+      if (alpha_split_stack_p ())
+	{
+	  /* __morestack stores the registers for arguments below the arguments
+	     on the stack, in the same order.  */
+	  t = make_tree (ptr_type_node, alpha_split_stack_varargs_pointer ());
+	  offset = -6 * UNITS_PER_WORD;
+	}
+      else
+	t = make_tree (ptr_type_node, virtual_incoming_args_rtx);
       t = fold_build_pointer_plus_hwi (t, offset);
       t = build2 (MODIFY_EXPR, TREE_TYPE (base_field), base_field, t);
       TREE_SIDE_EFFECTS (t) = 1;
@@ -8358,6 +8413,14 @@ alpha_find_lo_sum_using_gp (rtx_insn *insn)
   return false;
 }
 
+/* Return true if the current function starts with a stack check.  */
+
+static bool
+alpha_split_stack_check_p (void)
+{
+  return alpha_split_stack_p () && cfun->machine->frame_size != 0;
+}
+
 static int
 alpha_does_function_need_gp (void)
 {
@@ -8380,6 +8443,10 @@ alpha_does_function_need_gp (void)
      correctly already.  For the cases where that's wrong, make sure
      the nested function loads its gp on entry.  */
   if (crtl->has_nonlocal_goto)
+    return 1;
+
+  /* The stack check uses the gp to find __morestack.  */
+  if (alpha_split_stack_check_p ())
     return 1;
 
   /* If we need a GP (we have a LDSYM insn or a CALL_INSN), load it first.
@@ -8550,6 +8617,17 @@ emit_frame_store (unsigned int regno, rtx base_reg,
   emit_frame_store_1 (reg, base_reg, frame_bias, base_ofs, reg);
 }
 
+/* Emit the insns that load the GP, if the function needs it.  A direct call
+   skips them, so they have to be the first ones.  */
+
+static void
+alpha_expand_prologue_ldgp (void)
+{
+  alpha_function_needs_gp = alpha_does_function_need_gp ();
+  if (alpha_function_needs_gp)
+    emit_insn (gen_prologue_ldgp ());
+}
+
 /* Write function prologue.  */
 
 /* On vms we have two kinds of functions:
@@ -8591,13 +8669,10 @@ alpha_expand_prologue (void)
   else
     reg_offset = ALPHA_ROUND (crtl->outgoing_args_size);
 
-  /* Emit an insn to reload GP, if needed.  */
-  if (TARGET_ABI_OSF)
-    {
-      alpha_function_needs_gp = alpha_does_function_need_gp ();
-      if (alpha_function_needs_gp)
-	emit_insn (gen_prologue_ldgp ());
-    }
+  /* Emit an insn to reload GP, if needed.  With -fsplit-stack, this comes
+     before the stack check.  */
+  if (TARGET_ABI_OSF && !alpha_split_stack_p ())
+    alpha_expand_prologue_ldgp ();
 
   /* TARGET_PROFILING_NEEDS_GP actually implies that we need to insert
      the call to mcount ourselves, rather than having the linker do it
@@ -8813,6 +8888,135 @@ alpha_expand_prologue (void)
 
   if (! TARGET_CAN_FAULT_IN_PROLOGUE)
     emit_insn (gen_blockage ());
+}
+
+/* -fsplit-stack support.  */
+
+/* A SYMBOL_REF for __morestack.  */
+static GTY(()) rtx morestack_ref;
+
+/* Functions with a frame of at most this size compare the stack pointer with
+   the limit without subtracting the size first.  BACKOFF in
+   libgcc/config/alpha/morestack.S includes this space.  */
+#define SPLIT_STACK_AVAILABLE 256
+
+/* Load the stack limit of the current thread into DEST.  */
+
+static void
+alpha_load_split_stack_limit (rtx dest)
+{
+#ifdef TARGET_THREAD_SPLIT_STACK_OFFSET
+  emit_insn (gen_get_thread_pointerdi (dest));
+  rtx mem = gen_rtx_MEM (DImode,
+			 plus_constant (DImode, dest,
+					TARGET_THREAD_SPLIT_STACK_OFFSET));
+  MEM_NOTRAP_P (mem) = 1;
+  emit_move_insn (dest, mem);
+#else
+  (void) dest;
+  gcc_unreachable ();
+#endif
+}
+
+/* Set the hard register REG to the constant C.  In contrast to a normal move,
+   this does not need the constant pool, which is complete.  */
+
+static void
+alpha_set_reg_to_const (rtx reg, HOST_WIDE_INT c)
+{
+  rtx x = alpha_emit_set_const (reg, DImode, c, 3, false);
+  if (!x)
+    x = alpha_emit_set_long_const (reg, c);
+  if (x != reg)
+    emit_move_insn (reg, x);
+}
+
+/* Set the hard register REG to the stack pointer minus SIZE.  */
+
+static void
+alpha_subtract_from_sp (rtx reg, HOST_WIDE_INT size)
+{
+  rtx offset = GEN_INT (-size);
+  if (!add_operand (offset, DImode))
+    {
+      alpha_set_reg_to_const (reg, -size);
+      offset = reg;
+    }
+  emit_insn (gen_adddi3 (reg, stack_pointer_rtx, offset));
+}
+
+/* Emit the stack check of a function with -fsplit-stack.  It goes before the
+   normal prologue.  If there is not enough stack, __morestack continues the
+   function on a new segment, to which it copies the arguments.  */
+
+void
+alpha_expand_split_stack_prologue (void)
+{
+  HOST_WIDE_INT frame_size = cfun->machine->frame_size;
+
+  gcc_assert (flag_split_stack && reload_completed);
+
+  alpha_expand_prologue_ldgp ();
+
+  /* va_start needs the address of the arguments on the stack.  The variadic
+     ones are not copied to a new segment.  */
+  if (cfun->machine->split_stack_varargs_pointer)
+    emit_insn (gen_alpha_split_stack_argp ());
+
+  if (!alpha_split_stack_check_p ())
+    return;
+
+  if (morestack_ref == NULL_RTX)
+    {
+      morestack_ref = gen_rtx_SYMBOL_REF (DImode, "__morestack");
+      SYMBOL_REF_FLAGS (morestack_ref) |= (SYMBOL_FLAG_LOCAL
+					   | SYMBOL_FLAG_FUNCTION);
+    }
+
+  /* The argument registers, the static chain and the address for va_start can
+     be in use.  */
+  rtx limit = gen_rtx_REG (DImode, 0);
+  rtx requested = gen_rtx_REG (DImode, SPLIT_STACK_SP_REGNUM);
+  rtx args_size = gen_rtx_REG (DImode, SPLIT_STACK_ARGS_SIZE_REGNUM);
+
+  bool small_p = frame_size <= SPLIT_STACK_AVAILABLE;
+  if (!small_p)
+    alpha_subtract_from_sp (requested, frame_size);
+  alpha_load_split_stack_limit (limit);
+
+  rtx_code_label *enough = gen_label_rtx ();
+  rtx x = gen_rtx_LEU (DImode, limit, small_p ? stack_pointer_rtx : requested);
+  emit_insn (gen_rtx_SET (limit, x));
+  x = gen_rtx_NE (VOIDmode, limit, const0_rtx);
+  x = gen_rtx_IF_THEN_ELSE (VOIDmode, x, gen_rtx_LABEL_REF (Pmode, enough),
+			    pc_rtx);
+  rtx_insn *insn = emit_jump_insn (gen_rtx_SET (pc_rtx, x));
+  JUMP_LABEL (insn) = enough;
+  LABEL_NUSES (enough)++;
+  add_reg_br_prob_note (insn, profile_probability::very_likely ());
+
+  if (small_p)
+    alpha_subtract_from_sp (requested, frame_size);
+  /* If a part of an argument is in registers, crtl->args.size includes the
+     space for it in the frame of this function.  */
+  HOST_WIDE_INT size = crtl->args.size - crtl->args.pretend_args_size;
+  alpha_set_reg_to_const (args_size, MAX (size, 0));
+  emit_insn (gen_alpha_split_stack_call (morestack_ref));
+
+  emit_label (enough);
+}
+
+/* Emit the stack check of a dynamic allocation with -fsplit-stack.  Jump to
+   LABEL if there are SIZE bytes available on the stack.  */
+
+void
+alpha_split_stack_space_check (rtx size, rtx label)
+{
+  rtx limit = gen_reg_rtx (DImode);
+  alpha_load_split_stack_limit (limit);
+  rtx requested = expand_simple_binop (DImode, MINUS, stack_pointer_rtx, size,
+				       NULL_RTX, 1, OPTAB_WIDEN);
+  emit_cmp_and_jump_insns (requested, limit, GEU, NULL_RTX, DImode, 1, label);
 }
 
 /* Count the number of .file directives, so that .loc is up to date.  */
@@ -10392,6 +10596,16 @@ alpha_file_start (void)
     }
 }
 
+/* Implement TARGET_ASM_FILE_END for GNU/Linux.  */
+
+void
+alpha_linux_file_end (void)
+{
+  file_end_indicate_exec_stack ();
+  if (flag_split_stack)
+    file_end_indicate_split_stack ();
+}
+
 /* Since we don't have a .dynbss section, we should not allow global
    relocations in the .rodata section.  */
 
@@ -10991,6 +11205,9 @@ alpha_c_mode_for_floating_type (enum tree_index ti)
 
 #undef TARGET_EXPAND_BUILTIN_VA_START
 #define TARGET_EXPAND_BUILTIN_VA_START alpha_va_start
+
+#undef TARGET_EXTRA_LIVE_ON_ENTRY
+#define TARGET_EXTRA_LIVE_ON_ENTRY alpha_extra_live_on_entry
 
 #undef TARGET_OPTION_OVERRIDE
 #define TARGET_OPTION_OVERRIDE alpha_option_override

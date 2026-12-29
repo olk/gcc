@@ -469,6 +469,7 @@ aarch64-*-mingw*)
 	;;
 alpha*-*-linux*)
 	tmake_file="${tmake_file} alpha/t-alpha alpha/t-ieee t-crtfm alpha/t-linux"
+	tmake_file="${tmake_file} t-stack alpha/t-stack-alpha"
 	extra_parts="$extra_parts crtfastmath.o"
 	md_unwind_header=alpha/linux-unwind.h
 	;;
