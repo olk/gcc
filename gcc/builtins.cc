@@ -1813,8 +1813,13 @@ expand_builtin_apply (rtx function, rtx arguments, rtx argsize)
   /* Allocate a block of memory onto the stack and copy the memory
      arguments to the outgoing arguments address.  We can pass TRUE
      as the 4th argument because we just saved the stack pointer
-     and will restore it right after the call.  */
+     and will restore it right after the call.  With -fsplit-stack, the
+     function could return other memory, but the arguments must be on the
+     stack.  They use the space at the end of the stack segment.  */
+  const int saved_flag_split_stack = flag_split_stack;
+  flag_split_stack = 0;
   allocate_dynamic_stack_space (argsize, 0, BIGGEST_ALIGNMENT, -1, true);
+  flag_split_stack = saved_flag_split_stack;
 
   /* Set DRAP flag to true, even though allocate_dynamic_stack_space
      may have already set current_function_calls_alloca to true.
