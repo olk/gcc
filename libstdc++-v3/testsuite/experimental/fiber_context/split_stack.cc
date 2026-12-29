@@ -37,6 +37,10 @@
 using std::experimental::fiber_context;
 using std::experimental::unwind;
 
+// This function of libgcc reads the environment when the program starts.
+extern "C" void __morestack_load_mmap()
+  __attribute__((no_split_stack, visibility("hidden")));
+
 // Code that is compiled without -fsplit-stack uses other names, so that a
 // program with both kinds cannot be linked if they exchange fibers.
 static_assert(std::is_same_v<fiber_context,
@@ -208,9 +212,9 @@ test_bad_alloc()
 int
 main()
 {
-  // A guard page below each segment.  libgcc reads this when it allocates the
-  // first one.
+  // Ask for an inaccessible page below each stack segment.
   ::setenv("SPLIT_STACK_GUARD", "1", 1);
+  __morestack_load_mmap();
 
   test_growth();
   test_exceptions();
