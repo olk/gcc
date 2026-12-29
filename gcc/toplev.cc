@@ -1682,6 +1682,16 @@ process_options ()
       flag_stack_check = NO_STACK_CHECK;
     }
 
+  /* -fstack-check= touches the stack far below the frame of the function,
+     which can be beyond the end of the stack segment.  */
+  if (flag_stack_check != NO_STACK_CHECK && flag_split_stack)
+    {
+      warning_at (UNKNOWN_LOCATION, 0,
+		  "%<-fstack-check=%> and %<-fsplit-stack%> are "
+		  "mutually exclusive; disabling %<-fstack-check=%>");
+      flag_stack_check = NO_STACK_CHECK;
+    }
+
   /* Targets must be able to place spill slots at lower addresses.  If the
      target already uses a soft frame pointer, the transition is trivial.  */
   if (!FRAME_GROWS_DOWNWARD && flag_stack_protect)

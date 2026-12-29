@@ -18344,7 +18344,8 @@ overflow if the program is unable to allocate any more memory.  This
 is most useful when running threaded programs, as it is no longer
 necessary to calculate a good stack size to use for each thread.  This
 is currently only implemented for the x86 targets running
-GNU/Linux.
+GNU/Linux.  The option turns off @option{-fstack-check}, which touches
+the stack beyond the end of a stack segment.
 
 When code compiled with @option{-fsplit-stack} calls code compiled
 without @option{-fsplit-stack}, there may not be much stack space
