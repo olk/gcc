@@ -289,12 +289,14 @@ ENTRY0(__morestack)
 .LEHE0:
 	std %r3,-0x7000-64(%r13)	# tcbhead_t.__private_ss
 
+# Use old stack again.  This must happen before signals are unblocked:
+# a signal handler could get the segment that we have just released.
+	addi %r1,%r29,-MORESTACK_FRAMESIZE
+
 	bl JUMP_TARGET(__morestack_unblock_signals)
 
-# Use old stack again.
-	mr %r1,%r29
-
 # Restore return value regs, and return.
+	mr %r1,%r29
 	ld %r0,LINKREG_SAVE(%r29)
 	mtlr %r0
 #if _CALL_ELF == 2
