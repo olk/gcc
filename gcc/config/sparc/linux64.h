@@ -281,6 +281,10 @@ do {									\
 #define TARGET_THREAD_SSP_OFFSET	(TARGET_ARCH64 ? 0x28 : 0x14)
 #endif
 
+/* The offset of the stack limit for -fsplit-stack from %g7 in 64-bit mode.
+   These bytes are padding in struct pthread of glibc since version 2.20.  */
+#define TARGET_THREAD_SPLIT_STACK_OFFSET 0x38
+
 /* Define if long doubles should be mangled as 'g'.  */
 #define TARGET_ALTERNATE_LONG_DOUBLE_MANGLING
 

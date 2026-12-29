@@ -105,6 +105,9 @@
 
   UNSPECV_FIBER_JUMP
 
+  UNSPECV_SPLIT_STACK_RETURN
+  UNSPECV_SPLIT_STACK_CALL
+
   UNSPECV_SPECULATION_BARRIER
 
   UNSPECV_PROBE_STACK_RANGE
@@ -7356,6 +7359,91 @@
   return output_probe_stack_range (operands[0], operands[2]);
 }
   [(set_attr "type" "multi")])
+
+;; -fsplit-stack support.  The check runs in the register window of the caller,
+;; so these patterns must not name an out register.  Other passes know the
+;; arguments by the names of the in registers, and do not see that %o0 to %o5
+;; and %o7 are in use.  A function that names them is also no leaf function.
+
+(define_expand "split_stack_prologue"
+  [(const_int 0)]
+  ""
+{
+  sparc_expand_split_stack_prologue ();
+  DONE;
+})
+
+;; If there are operand 0 bytes available on the stack, jump to operand 1.
+(define_expand "split_stack_space_check"
+  [(match_operand 0)
+   (match_operand 1)]
+  ""
+{
+  sparc_split_stack_space_check (operands[0], operands[1]);
+  DONE;
+})
+
+;; Compare a stack pointer with the stack limit in %g1.  This fills its delay
+;; slot itself: the function continues with the SAVE instruction, and an insn
+;; from behind it would run in the wrong register window.
+(define_insn "split_stack_branch"
+  [(set (pc)
+	(if_then_else (match_operator 0 "c_comparison_operator"
+		       [(match_operand:DI 1 "register_operand" "r")
+			(reg:DI G1_REG)])
+		      (label_ref (match_operand 2 "" ""))
+		      (pc)))
+   (clobber (reg:CCX CC_REG))]
+  "TARGET_ARCH64"
+{
+  const bool enough = GET_CODE (operands[0]) == GEU;
+
+  output_asm_insn ("cmp\t%1, %%g1", operands);
+  if (get_attr_length (insn) == 3)
+    return (enough
+	    ? "bgeu,pt\t%%xcc, %l2\n\t nop"
+	    : "blu,pn\t%%xcc, %l2\n\t nop");
+  return (enough
+	  ? "blu,pn\t%%xcc, .+16\n\t nop\n\tba\t%l2\n\t nop"
+	  : "bgeu,pt\t%%xcc, .+16\n\t nop\n\tba\t%l2\n\t nop");
+}
+  [(set_attr "type" "multi")
+   (set (attr "length")
+	(if_then_else (and (ge (minus (match_dup 2) (pc)) (const_int -260000))
+			   (lt (minus (match_dup 2) (pc)) (const_int 260000)))
+		      (const_int 3)
+		      (const_int 5)))])
+
+;; Store the return address, which is in %o7.
+(define_insn "split_stack_save_return"
+  [(set (match_operand:DI 0 "memory_operand" "=m")
+	(unspec_volatile:DI [(const_int 0)] UNSPECV_SPLIT_STACK_RETURN))]
+  "TARGET_ARCH64"
+  "stx\t%%o7, %0"
+  [(set_attr "type" "store")])
+
+;; Call __morestack, which continues the function behind this insn on a new
+;; stack segment.  Operand 1 is the size of the arguments on the stack.
+(define_insn "split_stack_call"
+  [(unspec_volatile [(match_operand:DI 0 "symbolic_operand" "s")
+		     (match_operand:DI 1 "const_int_operand" "n")
+		     (reg:DI G4_REG)]
+		    UNSPECV_SPLIT_STACK_CALL)
+   (clobber (reg:DI G1_REG))
+   (clobber (reg:DI G4_REG))
+   (clobber (reg:CCX CC_REG))]
+  "TARGET_ARCH64"
+{
+  if (SMALL_INT (operands[1]))
+    return "call\t%a0, 0\n\t mov\t%1, %%g1";
+  return "sethi\t%%hi(%1), %%g1\n\tcall\t%a0, 0\n\t or\t%%g1, %%lo(%1), %%g1";
+}
+  [(set_attr "type" "multi")
+   (set (attr "length")
+	(if_then_else (match_operand 1 "small_int_operand")
+		      (const_int 2)
+		      (const_int 3)))])
+
 
 ;; Prepare to return any type including a structure value.
 

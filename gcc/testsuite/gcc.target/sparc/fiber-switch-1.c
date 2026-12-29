@@ -1,5 +1,5 @@
 /* { dg-do compile } */
-/* { dg-options "-mflat" } */
+/* { dg-options "-mflat -fno-split-stack" } */
 
 /* A switch writes register windows to the stack at addresses in %fp, which flat
    functions use for other values.  */

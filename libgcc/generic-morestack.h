@@ -96,6 +96,10 @@ register char *thread_pointer __asm__ ("r2");
 #elif defined __riscv && !defined __riscv_32e && !defined __riscv_64e
 #define STACK_GUARD_VALUE \
   (*(void **) ((char *) __builtin_thread_pointer () - __SIZEOF_POINTER__))
+#elif defined __sparc__ && defined __arch64__
+/* The linker insists on the name that glibc uses for this register.  */
+register char *__thread_self __asm__ ("g7");
+#define STACK_GUARD_VALUE (*(void **) (__thread_self + 0x38))
 #endif
 
 /* The offsets into the arrays used by __splitstack_getcontext and

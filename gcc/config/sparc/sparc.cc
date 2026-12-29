@@ -61,6 +61,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "builtins.h"
 #include "tree-vector-builder.h"
 #include "opts.h"
+#include "predict.h"
 #include "dwarf2out.h"
 
 /* This file should be included last.  */
@@ -580,6 +581,10 @@ struct GTY(()) machine_function
 
   /* True if the data calculated by sparc_expand_prologue are valid.  */
   bool prologue_data_valid_p;
+
+  /* With -fsplit-stack, true if the prologue has to pass the address of the
+     arguments on the stack to va_start.  */
+  bool split_stack_varargs_p;
 };
 
 #define sparc_frame_size		cfun->machine->frame_size
@@ -6209,6 +6214,161 @@ sparc_flat_expand_prologue (void)
   sparc_prologue_data_valid_p = true;
 }
 
+/* -fsplit-stack support.  */
+
+/* A SYMBOL_REF for __morestack.  */
+static GTY(()) rtx morestack_ref;
+
+/* Functions with a frame of at most this size compare the stack pointer with
+   the limit without subtracting the size first.  BACKOFF in
+   libgcc/config/sparc/morestack.S includes this space.  */
+#define SPLIT_STACK_AVAILABLE 256
+
+/* The caller of a function provides space for the arguments in registers, which
+   is free when the function starts.  -fsplit-stack uses these words of it.  */
+#define SPLIT_STACK_VARARGS_WORD 0
+#define SPLIT_STACK_RETURN_WORD 1
+
+/* Return true if the current function checks the stack.  */
+
+static bool
+sparc_split_stack_p (void)
+{
+  return (flag_split_stack
+	  && !lookup_attribute ("no_split_stack",
+				DECL_ATTRIBUTES (cfun->decl)));
+}
+
+/* Load the stack limit of the current thread into DEST.  It has the same bias
+   as the stack pointer.  */
+
+static void
+sparc_load_split_stack_limit (rtx dest)
+{
+#ifdef TARGET_THREAD_SPLIT_STACK_OFFSET
+  rtx mem = gen_rtx_MEM (Pmode,
+			 plus_constant (Pmode, gen_rtx_REG (Pmode, 7),
+					TARGET_THREAD_SPLIT_STACK_OFFSET));
+  MEM_NOTRAP_P (mem) = 1;
+  emit_move_insn (dest, mem);
+#else
+  (void) dest;
+  gcc_unreachable ();
+#endif
+}
+
+/* Emit the stack check of a function with -fsplit-stack.  It goes before the
+   normal prologue.  If there is not enough stack, __morestack continues the
+   function on a new segment, to which it copies the arguments.  */
+
+void
+sparc_expand_split_stack_prologue (void)
+{
+  rtx args = plus_constant (Pmode, stack_pointer_rtx, STACK_POINTER_OFFSET);
+  rtx g1 = gen_rtx_REG (Pmode, 1);
+  rtx g4 = gen_rtx_REG (Pmode, 4);
+
+  gcc_assert (flag_split_stack && reload_completed);
+
+  /* The check needs both.  An option, the code model or a global register
+     variable can reserve them.  */
+  if (fixed_regs[1] || fixed_regs[4])
+    {
+      sorry_at (DECL_SOURCE_LOCATION (cfun->decl),
+		"%<-fsplit-stack%> with register %qs or %qs fixed",
+		reg_names[1], reg_names[4]);
+      return;
+    }
+
+  /* See sparc_builtin_saveregs.  */
+  if (cfun->machine->split_stack_varargs_p)
+    {
+      rtx mem = gen_rtx_MEM (Pmode,
+			     plus_constant (Pmode, args,
+					    SPLIT_STACK_VARARGS_WORD
+					    * UNITS_PER_WORD));
+      MEM_VOLATILE_P (mem) = 1;
+      emit_insn (gen_rtx_SET (g1, args));
+      emit_move_insn (mem, g1);
+    }
+
+  /* The prologue computes the same size.  */
+  sparc_leaf_function_p
+    = optimize > 0 && crtl->is_leaf && only_leaf_regs_used ();
+  HOST_WIDE_INT size = sparc_compute_frame_size (get_frame_size (),
+						 sparc_leaf_function_p);
+  if (size == 0)
+    return;
+
+  if (morestack_ref == NULL_RTX)
+    {
+      morestack_ref = gen_rtx_SYMBOL_REF (Pmode, "__morestack");
+      SYMBOL_REF_FLAGS (morestack_ref) |= (SYMBOL_FLAG_LOCAL
+					   | SYMBOL_FLAG_FUNCTION);
+    }
+
+  /* %o0 to %o5, %o7 and %g5 are in use.  %g4 gets the stack pointer that the
+     function needs.  */
+  const bool small_p = size <= SPLIT_STACK_AVAILABLE;
+  if (!small_p)
+    {
+      rtx offset = GEN_INT (-size);
+      if (size > 4096)
+	{
+	  emit_move_insn (g1, offset);
+	  offset = g1;
+	}
+      emit_insn (gen_rtx_SET (g4, gen_rtx_PLUS (Pmode, stack_pointer_rtx,
+						offset)));
+    }
+  sparc_load_split_stack_limit (g1);
+
+  rtx_code_label *enough = gen_label_rtx ();
+  rtx sp = small_p ? stack_pointer_rtx : g4;
+  rtx_insn *insn
+    = emit_jump_insn (gen_split_stack_branch (gen_rtx_GEU (VOIDmode, sp, g1),
+					      sp, enough));
+  JUMP_LABEL (insn) = enough;
+  LABEL_NUSES (enough)++;
+  add_reg_br_prob_note (insn, profile_probability::very_likely ());
+
+  if (small_p)
+    emit_insn (gen_rtx_SET (g4, plus_constant (Pmode, stack_pointer_rtx,
+					       -size)));
+
+  /* The call changes %o7, so pass the return address on the stack.  */
+  rtx o7 = gen_rtx_REG (Pmode, INCOMING_RETURN_ADDR_REGNUM);
+  rtx mem = gen_rtx_MEM (Pmode,
+			 plus_constant (Pmode, args,
+					SPLIT_STACK_RETURN_WORD
+					* UNITS_PER_WORD));
+  insn = emit_insn (gen_split_stack_save_return (mem));
+  RTX_FRAME_RELATED_P (insn) = 1;
+  add_reg_note (insn, REG_CFA_OFFSET, gen_rtx_SET (mem, o7));
+
+  /* The size includes the space for the arguments in registers.  */
+  insn = emit_insn (gen_split_stack_call (morestack_ref,
+					  gen_int_mode (crtl->args.size,
+							Pmode)));
+  RTX_FRAME_RELATED_P (insn) = 1;
+  add_reg_note (insn, REG_CFA_RESTORE, o7);
+
+  emit_label (enough);
+}
+
+/* Emit the stack check of a dynamic allocation with -fsplit-stack.  Jump to
+   LABEL if there are SIZE bytes available on the stack.  */
+
+void
+sparc_split_stack_space_check (rtx size, rtx label)
+{
+  rtx limit = gen_reg_rtx (Pmode);
+  sparc_load_split_stack_limit (limit);
+  rtx requested = expand_simple_binop (Pmode, MINUS, stack_pointer_rtx, size,
+				       NULL_RTX, 1, OPTAB_WIDEN);
+  emit_cmp_and_jump_insns (requested, limit, GEU, NULL_RTX, Pmode, 1, label);
+}
+
 /* This function generates the assembly code for function entry, which boils
    down to emitting the necessary .register directives.  */
 
@@ -7921,25 +8081,36 @@ static rtx
 sparc_builtin_saveregs (void)
 {
   int first_reg = crtl->args.info.words;
-  rtx address;
+  rtx args = plus_constant (Pmode, frame_pointer_rtx, FIRST_PARM_OFFSET (0));
   int regno;
+
+  /* With -fsplit-stack, the arguments can be on another stack segment, because
+     __morestack does not copy the unnamed ones.  The registers have to be saved
+     directly below them, in the frame of the caller.  The prologue passes the
+     address of this place.  No register is free for it: the prologue itself
+     uses %g1 and %g4, %g5 is the static chain, and %g2 and %g3 can belong to
+     the application.  So the address is at the place of the first argument,
+     which __morestack copies.  This code runs before anything else uses this
+     place.  */
+  if (sparc_split_stack_p ())
+    {
+      rtx mem = gen_rtx_MEM (Pmode,
+			     plus_constant (Pmode, args,
+					    SPLIT_STACK_VARARGS_WORD
+					    * UNITS_PER_WORD));
+      MEM_VOLATILE_P (mem) = 1;
+      args = force_reg (Pmode, mem);
+      cfun->machine->split_stack_varargs_p = true;
+    }
 
   for (regno = first_reg; regno < SPARC_INT_ARG_MAX; regno++)
     emit_move_insn (gen_rtx_MEM (word_mode,
-				 gen_rtx_PLUS (Pmode,
-					       frame_pointer_rtx,
-					       GEN_INT (FIRST_PARM_OFFSET (0)
-							+ (UNITS_PER_WORD
-							   * regno)))),
+				 plus_constant (Pmode, args,
+						UNITS_PER_WORD * regno)),
 		    gen_rtx_REG (word_mode,
 				 SPARC_INCOMING_INT_ARG_FIRST + regno));
 
-  address = gen_rtx_PLUS (Pmode,
-			  frame_pointer_rtx,
-			  GEN_INT (FIRST_PARM_OFFSET (0)
-				   + UNITS_PER_WORD * first_reg));
-
-  return address;
+  return plus_constant (Pmode, args, UNITS_PER_WORD * first_reg);
 }
 
 /* Implement `va_start' for stdarg.  */
@@ -12721,6 +12892,9 @@ sparc_file_end (void)
 
   if (NEED_INDICATE_EXEC_STACK)
     file_end_indicate_exec_stack ();
+
+  if (flag_split_stack)
+    file_end_indicate_split_stack ();
 
 #ifdef TARGET_SOLARIS
   solaris_file_end ();
