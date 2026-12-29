@@ -29,7 +29,8 @@ g++ -std=c++20 prog.cc -lstdc++exp
 
 - With `-fsplit-stack`, the stacks from the library grow when they are
   too small, but those from the program do not.  This is available on
-  GNU/Linux for x86, 64-bit PowerPC and S/390.
+  GNU/Linux with glibc for all processors that support fibers, except Arm
+  before ARMv6K.
 
 - As an extension, `std::experimental::unwind()` ends a suspended fiber
   early and destroys the objects on its stack.
@@ -73,8 +74,8 @@ program prints all n from 2 to 30.
 
 These bugs are in released versions of GCC and in trunk (r17-6836 or
 later).  They are described here, because the creation of accounts for
-GCC's Bugzilla is restricted.  The first thirteen are in the compiler.
-The other nine are in the part of libgcc that supports -fsplit-stack.
+GCC's Bugzilla is restricted.  The first twenty-three are in the compiler.
+The other twelve are in the part of libgcc that supports -fsplit-stack.
 
 The test programs for other CPUs than x86 ran in the emulator QEMU.
 Their commands use the cross compilers of Debian and Ubuntu.
@@ -774,6 +775,545 @@ Their commands use the cross compilers of Debian and Ubuntu.
 
   </details>
 
+- Wrong argument of a tail call on MIPS, fixed by commit [a42470c525e]
+
+  With -O2 on 64-bit MIPS, a function with a large frame can pass a wrong
+  argument if its last action is a call with more than four arguments.
+
+  The end of such a function adds the size of the frame to the stack
+  pointer.  It uses the register $8 for this (`MIPS_EPILOGUE_TEMP_REGNUM`
+  in gcc/config/mips/mips.h).  But $8 is also the register for the fifth
+  argument, and the arguments of the call are already in their registers.
+
+  All tested versions have this bug (GCC 9.4 to 14.2 and trunk).  32-bit
+  programs are not affected, because their ABI passes the fifth argument
+  on the stack.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* tailcall.c */
+  #include <stdio.h>
+
+  __attribute__((noipa)) int
+  last (int a, int b, int c, int d, int e)
+  {
+    return e;
+  }
+
+  __attribute__((noipa)) int
+  f (int a, int b, int c, int d, int e)
+  {
+    volatile char buf[100000];
+    buf[0] = 0;
+    return last (a, b, c, d, e);
+  }
+
+  int
+  main (void)
+  {
+    printf ("%d\n", f (1, 2, 3, 4, 5));
+  }
+  ```
+
+  ```
+  $ mips64el-linux-gnuabi64-gcc -O2 tailcall.c
+  $ qemu-mips64el -L /usr/mips64el-linux-gnuabi64 a.out
+  100000
+  ```
+
+  The correct output is 5.
+
+  </details>
+
+- Wrong variables in nested functions with -pg on MIPS, fixed by commit
+  [49161ff007a]
+
+  With -pg, a nested function can read wrong values from the variables of
+  the function around it.
+
+  Each function calls `_mcount` first.  The code around this call keeps
+  the pointer to the outer function in the register $2, which `_mcount`
+  preserves (`mips_function_profiler` in gcc/config/mips/mips.cc).  But
+  the first call goes through the dynamic loader, which changes $2.
+
+  All tested versions have this bug (GCC 9.4 to 14.2 and trunk).
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* chain.c */
+  #include <stdio.h>
+
+  __attribute__((no_instrument_function)) int
+  main (void)
+  {
+    int x = 42;
+
+    __attribute__((noipa)) int
+    nested (void)
+    {
+      return x;
+    }
+
+    printf ("%d\n", nested ());
+  }
+  ```
+
+  ```
+  $ mips64el-linux-gnuabi64-gcc -pg chain.c
+  $ qemu-mips64el -L /usr/mips64el-linux-gnuabi64 a.out
+  1740504992
+  ```
+
+  The correct output is 42.
+
+  </details>
+
+- Warnings of the assembler on MIPS, fixed by commit [58a768cbb4f]
+
+  With -fstack-check, the assembler can print warnings about correct code.
+
+  The loop that checks a large frame tells the assembler not to expand
+  macros, but the code behind it does not allow them again
+  (`mips_output_probe_stack_range` in gcc/config/mips/mips.cc).  The
+  assembler then warns about each macro in the rest of the file.
+
+  All tested versions have this bug (GCC 9.4 to 14.2 and trunk).
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* macro.c */
+  __attribute__((noipa)) void
+  use (char *p)
+  {
+  }
+
+  int
+  main (void)
+  {
+    char buf[100000];
+    use (buf);
+  }
+  ```
+
+  ```
+  $ mips64el-linux-gnuabi64-gcc -O2 -fstack-check -mno-explicit-relocs macro.c
+  /tmp/ccmApEoF.s: Assembler messages:
+  /tmp/ccmApEoF.s:70: Warning: macro instruction expanded into multiple instructions
+  ```
+
+  </details>
+
+- Wrong arguments with -fstack-clash-protection on SPARC, fixed by commit
+  [07fc654b3d0]
+
+  With -fstack-clash-protection and -frename-registers, a function with a
+  large frame can get wrong arguments.
+
+  The code that touches each page of the frame runs before the `save`
+  instruction, so the arguments are still in the registers %o0 to %o5.
+  For the compiler, they are already in %i0 to %i5.  The option
+  -frename-registers can therefore replace %g4, which this code uses, by
+  one of the registers with arguments (`HARD_REGNO_RENAME_OK` in
+  gcc/config/sparc/sparc.h).
+
+  All tested versions have this bug (GCC 9.5 to 14.2 and trunk).
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* probe.c */
+  #include <stdio.h>
+
+  __attribute__((noipa)) void
+  use (char *p)
+  {
+  }
+
+  __attribute__((noipa)) int
+  f (int x)
+  {
+    __attribute__((noipa)) int
+    nested (int a, int b, int c, int d, int e, int f)
+    {
+      char buf[100000];
+      use (buf);
+      return a + b + c + d + e + f + x;
+    }
+
+    return nested (1, 2, 3, 4, 5, 6);
+  }
+
+  int
+  main (void)
+  {
+    printf ("%d\n", f (7));
+  }
+  ```
+
+  ```
+  $ sparc64-linux-gnu-gcc -O2 -fstack-clash-protection -frename-registers \
+      -mno-app-regs probe.c
+  $ qemu-sparc64 -L /usr/sparc64-linux-gnu a.out
+  1035915292
+  ```
+
+  The correct output is 28.
+
+  </details>
+
+- Crash of nested functions on Arm, fixed by commits [d774a226c15] and
+  [b6a924cf6e7]
+
+  With -fstack-clash-protection, a nested function with four words of
+  arguments crashes or reads wrong variables of the function around it.
+
+  The code at the start of this function needs the register ip, which
+  contains the pointer to the outer function.  All registers for arguments
+  are in use, so it stores the pointer on the stack.  To read it again, it
+  uses the frame pointer, which the function does not have or sets later
+  (`arm_expand_prologue` in gcc/config/arm/arm.cc).  If an argument is
+  partly in registers and partly on the stack, the frame pointer also gets
+  a wrong value.
+
+  All tested versions have this bug (GCC 9.5 to 14.2 and trunk).
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* nested.c */
+  #include <stdio.h>
+
+  __attribute__((noipa)) int
+  f (int x)
+  {
+    __attribute__((noipa)) int
+    nested (int a, int b, int c, int d)
+    {
+      return a + b + c + d + x;
+    }
+
+    return nested (1, 2, 3, 4);
+  }
+
+  int
+  main (void)
+  {
+    printf ("%d\n", f (5));
+  }
+  ```
+
+  ```
+  $ arm-linux-gnueabihf-gcc -O2 -fstack-clash-protection nested.c
+  $ qemu-arm -L /usr/arm-linux-gnueabihf a.out
+  qemu: uncaught target signal 11 (Segmentation fault) - core dumped
+  Segmentation fault (core dumped)
+  ```
+
+  </details>
+
+- Wrong variadic argument in nested functions on Arm, fixed by commit
+  [892913a9d81]
+
+  With -marm and -mapcs-frame, a nested variadic function can read a wrong
+  value instead of one of its arguments.
+
+  The start of the function saves the pointer to the outer function in the
+  register r3 for a short time.  But r3 can contain an argument that the
+  function has not stored yet (`arm_expand_prologue` in
+  gcc/config/arm/arm.cc).
+
+  All tested versions have this bug (GCC 9.5 to 14.2 and trunk).
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* varargs.c */
+  #include <stdarg.h>
+  #include <stdio.h>
+
+  __attribute__((noipa)) int
+  f (int x)
+  {
+    __attribute__((noipa)) int
+    sum (int n, ...)
+    {
+      va_list ap;
+      int s = x;
+
+      va_start (ap, n);
+      for (int i = 0; i < n; i++)
+        s += va_arg (ap, int);
+      va_end (ap);
+      return s;
+    }
+
+    return sum (4, 1, 2, 3, 4);
+  }
+
+  int
+  main (void)
+  {
+    printf ("%d\n", f (5));
+  }
+  ```
+
+  ```
+  $ arm-linux-gnueabihf-gcc -marm -mapcs-frame varargs.c
+  $ qemu-arm -L /usr/arm-linux-gnueabihf a.out
+  1082133748
+  ```
+
+  The correct output is 15.
+
+  </details>
+
+- Wrong arguments after `__builtin_apply`, fixed by commit [a9a8d961a20]
+
+  With -fsplit-stack, a function that forwards its arguments with
+  `__builtin_apply` can pass wrong values.
+
+  `__builtin_apply` needs space for a copy of the arguments directly below
+  the frame.  Close to the end of a stack segment, GCC gets this space
+  from the heap instead, as for a large array of variable size.  The
+  arguments are then stored in the frame and overwrite other data
+  (`expand_builtin_apply` in gcc/builtins.cc).
+
+  On S/390, all tested versions have this bug (GCC 9.5 to 14.2 and trunk).
+  On 64-bit PowerPC, this program only shows it with GCC 14.2.  On x86, it
+  works.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* apply.c */
+  #include <stdio.h>
+
+  __attribute__((noipa)) void
+  use (char *p)
+  {
+  }
+
+  __attribute__((noipa)) long
+  sum (long a, long b, long c, long d, long e, long f, long g, long h,
+       long i, long j, long k, long l)
+  {
+    return a + b + c + d + e + f + g + h + i + j + k + l;
+  }
+
+  /* Call the function SUM with the same arguments.  */
+  __attribute__((noipa)) long
+  forward (long a, long b, long c, long d, long e, long f, long g, long h,
+           long i, long j, long k, long l)
+  {
+    void *args = __builtin_apply_args ();
+    __builtin_return (__builtin_apply ((void (*) ()) sum, args, 128));
+  }
+
+  /* Do this at each distance from the end of the stack segment.  */
+  __attribute__((noipa)) void
+  f (int n)
+  {
+    char buf[16];
+    use (buf);
+    long s = forward (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
+    if (s != 78)
+      printf ("%ld\n", s);
+    if (n > 0)
+      f (n - 1);
+    use (buf);
+  }
+
+  int
+  main (void)
+  {
+    f (2000);
+  }
+  ```
+
+  ```
+  $ s390x-linux-gnu-gcc -O2 -fsplit-stack apply.c
+  $ qemu-s390x -L /usr/s390x-linux-gnu a.out
+  143412891819696
+  69507982754508108
+  280967448211953
+  ...
+  ```
+
+  The program should print nothing.
+
+  </details>
+
+- Wrong variadic arguments in the large code model, fixed by commit
+  [debd4600a20]
+
+  With -fsplit-stack, -mcmodel=large and -fPIC on x86-64, a variadic
+  function reads wrong arguments, or the program crashes.
+
+  The stack check passes the address of the variadic arguments in %r11.
+  But the function first computes the address of the global offset table,
+  and uses the same register for this (`ix86_init_pic_reg` in
+  gcc/config/i386/i386.cc).
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* large.c */
+  #include <stdarg.h>
+  #include <stdio.h>
+
+  __attribute__((noipa)) void
+  use (char *p)
+  {
+  }
+
+  __attribute__((noipa)) int
+  sum (int n, ...)
+  {
+    char buf[300];
+    va_list ap;
+    int s = 0;
+
+    use (buf);
+    va_start (ap, n);
+    for (int i = 0; i < n; i++)
+      s += va_arg (ap, int);
+    va_end (ap);
+    return s;
+  }
+
+  int
+  main (void)
+  {
+    printf ("%d\n", sum (10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10));
+  }
+  ```
+
+  ```
+  $ gcc -O2 -mcmodel=large -fPIC -fsplit-stack large.c
+  $ ./a.out
+  Segmentation fault (core dumped)
+  ```
+
+  </details>
+
+- Missing calls in profiles, fixed by commits [8638ed98210] and [33afced1652]
+
+  With -O2 -pg and -fsplit-stack, gprof does not show the calls of
+  functions that check their stack.
+
+  The call of the profiler comes after the start code of the function.  The
+  stack check is a part of this start code, and the code that gets a new
+  stack segment is often at the end of the function.  GCC then moves the
+  call of the profiler there (`reposition_prologue_and_epilogue_notes` in
+  gcc/function.cc), so that it only runs if the function needs a new
+  segment.  In variadic functions on x86-64, this call also overwrites the
+  address of the arguments in %r11.
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).  Many versions
+  for x86-64 use the option -mfentry by default, which avoids it.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* profile.c */
+  __attribute__((noipa)) void
+  use (char *p)
+  {
+  }
+
+  __attribute__((noipa)) void
+  f (void)
+  {
+    char buf[300];
+    use (buf);
+  }
+
+  int
+  main (void)
+  {
+    for (int i = 0; i < 1000; i++)
+      f ();
+  }
+  ```
+
+  ```
+  $ gcc -O2 -pg -mno-fentry -fno-shrink-wrap -fsplit-stack profile.c
+  $ ./a.out
+  $ gprof -b -p a.out
+  ...
+   time   seconds   seconds    calls  Ts/call  Ts/call  name
+  ```
+
+  The table is empty.  Without -fsplit-stack, it shows 1000 calls of f and
+  of use.
+
+  </details>
+
+- Crash with -fstack-check, fixed by commit [06d302355ad]
+
+  A program that is compiled with -fsplit-stack and -fstack-check can crash.
+
+  With -fstack-check, each function touches the stack a few kilobytes below
+  its frame.  Close to the end of a stack segment, this is an address
+  outside of the segment.  The fix turns -fstack-check off and prints a
+  warning (`process_options` in gcc/toplev.cc), because the functions check
+  their stack anyway.
+
+  All tested versions and CPUs have this bug (GCC 9.5 to 16.2 and trunk;
+  x86, 64-bit PowerPC and S/390).  Whether a program crashes depends on what
+  is at this address.  Compilers that use -fstack-clash-protection by
+  default, as in Ubuntu, need -fno-stack-clash-protection, too, because they
+  ignore -fstack-check otherwise.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* check.c */
+  __attribute__((noipa)) void
+  use (char *p)
+  {
+  }
+
+  __attribute__((noipa)) void
+  f (int n)
+  {
+    char buf[100];
+    use (buf);
+    if (n > 0)
+      f (n - 1);
+    use (buf);
+  }
+
+  int
+  main (void)
+  {
+    f (10000);
+  }
+  ```
+
+  ```
+  $ gcc -fsplit-stack -fstack-check check.c
+  $ ./a.out
+  Segmentation fault (core dumped)
+  ```
+
+  </details>
+
 - Crash on i386, fixed by commit [1d7f3f8b5d9]
 
   A 32-bit program can crash if a function in a shared library needs
@@ -789,7 +1329,9 @@ Their commands use the cross compilers of Debian and Ubuntu.
   they take 832 bytes, and `__morestack` needs a reserve of at least
   1340 bytes in total.  The fix enlarges it to 2560 bytes.  A later
   commit ([2fe76d65aff]) enlarges it to 3584 bytes, because an exception
-  thrown close to the end of a segment can need 3000 bytes.
+  thrown close to the end of a segment can need 3000 bytes.  Another one
+  ([3f5dd0d0e27]) enlarges it to 4352 bytes, because pthread_exit can need
+  3700 bytes.
 
   All tested versions crash with glibc 2.44 (GCC 13.5 to 16.2 and trunk)
   and with the glibc 2.41 of Debian 13, which contains the same change
@@ -1245,6 +1787,236 @@ Their commands use the cross compilers of Debian and Ubuntu.
 
   </details>
 
+- Crash while unwinding leaves a stack segment, fixed by commit
+  [0df912e316b]
+
+  With -fsplit-stack, a program can crash while an exception, or the end of
+  a thread, unwinds the stack.
+
+  When the unwinder leaves a function that ran on a new stack segment, the
+  cleanup code of `__morestack` marks this segment as free.  But the
+  unwinder goes on running on it.  The next function that needs a new
+  segment gets the same one and overwrites the data of the unwinder.  This
+  can be a signal handler, or the stop function of a forced unwinding, as
+  in this test.
+
+  All tested versions and CPUs have this bug (GCC 9.5 to 16.2 and trunk;
+  x86, 64-bit PowerPC and S/390).
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* forced.c */
+  #include <stdlib.h>
+  #include <string.h>
+  #include <unwind.h>
+
+  struct _Unwind_Exception exception;
+
+  __attribute__((noipa)) void
+  use (char *p)
+  {
+    memset (p, 1, 3000);
+  }
+
+  /* The unwinder calls this for each function that it leaves.  */
+  _Unwind_Reason_Code
+  stop (int version, _Unwind_Action actions, _Unwind_Exception_Class cls,
+        struct _Unwind_Exception *exc, struct _Unwind_Context *context,
+        void *arg)
+  {
+    char buf[3000];
+    use (buf);
+    if (actions & _UA_END_OF_STACK)
+      exit (0);
+    return _URC_NO_REASON;
+  }
+
+  /* The calls need several stack segments.  */
+  __attribute__((noipa)) void
+  f (int n)
+  {
+    char buf[3000];
+    use (buf);
+    if (n > 0)
+      f (n - 1);
+    else
+      _Unwind_ForcedUnwind (&exception, stop, NULL);
+    use (buf);
+  }
+
+  int
+  main (void)
+  {
+    f (100);
+  }
+  ```
+
+  ```
+  $ gcc -fexceptions -fsplit-stack forced.c
+  $ ./a.out
+  Segmentation fault (core dumped)
+  ```
+
+  </details>
+
+- Crash after a signal on PowerPC, fixed by commit [d05781a7c44]
+
+  With -fsplit-stack on 64-bit PowerPC, a program can crash after a signal
+  handler has returned.
+
+  `__morestack` blocks signals while it releases a stack segment.  But it
+  unblocks them before it goes back to the old stack
+  (libgcc/config/rs6000/morestack.S).  If a signal arrives at this moment,
+  and its handler needs a new stack segment, the handler gets the one on
+  which `__morestack` still runs, and overwrites its data.
+
+  All tested versions have this bug (GCC 9.5 to 14.2 and trunk).  In the
+  emulator QEMU 10.0, this program crashes in each run, but not in QEMU 6.2.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* signal.c */
+  #include <signal.h>
+  #include <string.h>
+  #include <sys/time.h>
+
+  volatile sig_atomic_t count;
+
+  __attribute__((noipa)) void
+  use (char *p, int c)
+  {
+    memset (p, c, 2000);
+  }
+
+  void
+  handler (int sig)
+  {
+    char buf[2000];
+    use (buf, 1);
+    count = count + 1;
+  }
+
+  /* Each call needs a new stack segment.  */
+  __attribute__((noipa)) void
+  f (void)
+  {
+    char buf[2000000];
+    use (buf, 2);
+  }
+
+  int
+  main (void)
+  {
+    struct itimerval timer = { { 0, 50 }, { 0, 50 } };
+    signal (SIGALRM, handler);
+    setitimer (ITIMER_REAL, &timer, NULL);
+    while (count < 10000)
+      f ();
+  }
+  ```
+
+  ```
+  $ powerpc64le-linux-gnu-gcc -O2 -fsplit-stack signal.c
+  $ qemu-ppc64le -L /usr/powerpc64le-linux-gnu a.out
+  qemu: uncaught target signal 11 (Segmentation fault) - core dumped
+  Segmentation fault (core dumped)
+  ```
+
+  </details>
+
+- Wrong value of %ebx in the unwinder on i386, fixed by commit [b9c71dfe4fd]
+
+  With -fsplit-stack in 32-bit code, the unwinder can find a wrong value of
+  %ebx.  If an exception leaves a signal handler, or a thread is cancelled,
+  the program then continues with this value.
+
+  `__morestack` stores %ebx in its frame, and the unwind information names
+  this place.  When `__morestack` returns, it stores the return value of
+  the function there (libgcc/config/i386/morestack.S).  Then it unblocks
+  the signals, so a waiting signal handler starts exactly at this moment.
+
+  All tested versions have this bug (GCC 9.5 to 16.2 and trunk).
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* ebx.c */
+  #include <signal.h>
+  #include <stdint.h>
+  #include <stdio.h>
+  #include <sys/time.h>
+  #include <unwind.h>
+
+  volatile sig_atomic_t right, wrong;
+
+  __attribute__((noipa)) void
+  use (char *p)
+  {
+  }
+
+  /* Each call needs a new stack segment.  */
+  __attribute__((noipa)) void
+  f (void)
+  {
+    char buf[2000000];
+    use (buf);
+  }
+
+  /* Call f with 42 in %ebx.  */
+  __attribute__((noipa)) void
+  caller (void)
+  {
+    int x = 42;
+    asm volatile ("call f" : "+b" (x) : : "eax", "ecx", "edx", "memory");
+  }
+
+  _Unwind_Reason_Code
+  trace (struct _Unwind_Context *context, void *arg)
+  {
+    int interrupted;
+    _Unwind_GetIPInfo (context, &interrupted);
+    if (_Unwind_GetRegionStart (context) == (uintptr_t) caller && !interrupted)
+      {
+        if (_Unwind_GetGR (context, 3) == 42)
+          right = right + 1;
+        else
+          wrong = wrong + 1;
+      }
+    return _URC_NO_REASON;
+  }
+
+  void
+  handler (int sig)
+  {
+    _Unwind_Backtrace (trace, NULL);
+  }
+
+  int
+  main (void)
+  {
+    struct itimerval timer = { { 0, 100 }, { 0, 100 } };
+    signal (SIGALRM, handler);
+    setitimer (ITIMER_REAL, &timer, NULL);
+    while (right + wrong < 1000)
+      caller ();
+    signal (SIGALRM, SIG_IGN);
+    printf ("%d right, %d wrong\n", right, wrong);
+  }
+  ```
+
+  ```
+  $ gcc -m32 -O2 -fsplit-stack ebx.c
+  $ ./a.out
+  528 right, 472 wrong
+  ```
+
+  </details>
+
 - Crash of static programs with threads, fixed by commit [898194e079e]
 
   With -fsplit-stack and -static, a program crashes when it creates a
@@ -1313,6 +2085,22 @@ Their commands use the cross compilers of Debian and Ubuntu.
 [479c8441f42]: https://github.com/olk/gcc/commit/479c8441f420d1b6ac0292db47cf2bbf26baeb9a
 [9719a0735fb]: https://github.com/olk/gcc/commit/9719a0735fb4280e0f88ddba65ca5142865e8f17
 [898194e079e]: https://github.com/olk/gcc/commit/898194e079e29e304e1753cd484049c295cbe384
+[a42470c525e]: https://github.com/olk/gcc/commit/a42470c525eb3daf4f91f96ae1aa0875799c5315
+[49161ff007a]: https://github.com/olk/gcc/commit/49161ff007a8c6c6ed87516460dc4f878d1fb28d
+[58a768cbb4f]: https://github.com/olk/gcc/commit/58a768cbb4f4855884b8e4a90853fc8fb17ab7bf
+[07fc654b3d0]: https://github.com/olk/gcc/commit/07fc654b3d089299ac2acf6b98270f1e16aa3e9d
+[d774a226c15]: https://github.com/olk/gcc/commit/d774a226c15a407c237018af6a4e9daea028ed64
+[b6a924cf6e7]: https://github.com/olk/gcc/commit/b6a924cf6e7f9b5c0d4644441ea395d3db1f8ec3
+[892913a9d81]: https://github.com/olk/gcc/commit/892913a9d8176b22c35e54d966682b58629700b7
+[a9a8d961a20]: https://github.com/olk/gcc/commit/a9a8d961a2020fed5ed57fa239854b7a1af1c5f9
+[debd4600a20]: https://github.com/olk/gcc/commit/debd4600a2063e340298e4defb5a28287306d3f1
+[8638ed98210]: https://github.com/olk/gcc/commit/8638ed982100a6f4123f6bac3203846caa778bfb
+[33afced1652]: https://github.com/olk/gcc/commit/33afced1652b15c494fcc57f3f31eab39e5973c0
+[06d302355ad]: https://github.com/olk/gcc/commit/06d302355ad09f1442a6d501bfa5b210579e4952
+[3f5dd0d0e27]: https://github.com/olk/gcc/commit/3f5dd0d0e278058220fe45c260b3e130e66f6fbc
+[0df912e316b]: https://github.com/olk/gcc/commit/0df912e316bb219c9ce9d784960468644f9c43d8
+[d05781a7c44]: https://github.com/olk/gcc/commit/d05781a7c44046a319425d3110cb7f71e68a07a4
+[b9c71dfe4fd]: https://github.com/olk/gcc/commit/b9c71dfe4fd77deb9c48a5fc60b7b1bcffc9639d
 [glibc bug 32996]: https://sourceware.org/bugzilla/show_bug.cgi?id=32996
 
 ----------------------------------------------------------------------
