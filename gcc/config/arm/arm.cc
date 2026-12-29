@@ -23054,7 +23054,10 @@ arm_expand_prologue (void)
 	}
       else
 	{
-	  rtx x = GEN_INT (saved_regs - (4 + fp_offset));
+	  /* SAVED_REGS includes the bytes above the frame, but not the
+	     anonymous arguments.  */
+	  rtx x = GEN_INT (saved_regs - 4
+			   - arm_compute_static_chain_stack_bytes ());
 	  insn = emit_insn (gen_addsi3 (hard_frame_pointer_rtx,
 					stack_pointer_rtx, x));
 	  RTX_FRAME_RELATED_P (insn) = 1;
