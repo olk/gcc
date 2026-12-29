@@ -1831,20 +1831,18 @@ ix86_use_pseudo_pic_reg (void)
   return true;
 }
 
-/* Initialize large model PIC register.  */
+/* Initialize large model PIC register.  Use TMP_REG as a scratch register.  */
 
 static void
-ix86_init_large_pic_reg (unsigned int tmp_regno)
+ix86_init_large_pic_reg (rtx tmp_reg)
 {
   rtx_code_label *label;
-  rtx tmp_reg;
 
   gcc_assert (Pmode == DImode);
   label = gen_label_rtx ();
   emit_label (label);
   LABEL_PRESERVE_P (label) = 1;
-  tmp_reg = gen_rtx_REG (Pmode, tmp_regno);
-  gcc_assert (REGNO (pic_offset_table_rtx) != tmp_regno);
+  gcc_assert (REGNO (pic_offset_table_rtx) != REGNO (tmp_reg));
   emit_insn (gen_set_rip_rex64 (pic_offset_table_rtx,
 				label));
   emit_insn (gen_set_got_offset_rex64 (tmp_reg, label));
@@ -1869,8 +1867,12 @@ ix86_init_pic_reg (void)
 
   if (TARGET_64BIT)
     {
+      /* With -fsplit-stack, %r11 can contain the address of the variadic
+	 arguments.  */
       if (ix86_cmodel == CM_LARGE_PIC)
-	ix86_init_large_pic_reg (R11_REG);
+	ix86_init_large_pic_reg (cfun->machine->split_stack_varargs_pointer
+				 ? gen_reg_rtx (Pmode)
+				 : gen_rtx_REG (Pmode, R11_REG));
       else
 	emit_insn (gen_set_got_rex64 (pic_offset_table_rtx));
     }
@@ -25536,7 +25538,7 @@ x86_output_mi_thunk (FILE *file, tree thunk_fndecl, HOST_WIDE_INT delta,
 	  // doesn't go through PLT, we use scratch register %r11 as
 	  // PIC register and initialize it here.
 	  pic_offset_table_rtx = gen_rtx_REG (Pmode, R11_REG);
-	  ix86_init_large_pic_reg (tmp_regno);
+	  ix86_init_large_pic_reg (gen_rtx_REG (Pmode, tmp_regno));
 	  fnaddr = legitimize_pic_address (fnaddr,
 					   gen_rtx_REG (Pmode, tmp_regno));
 	}
