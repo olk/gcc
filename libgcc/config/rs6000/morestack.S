@@ -49,9 +49,13 @@
 # resolution, and for the C++ runtime, which has no split stacks: a
 # function can throw an exception close to the end of its stack, and
 # GNU ld does not give it more.  Rethrowing an exception needs the
-# most, about 9700 bytes.  Go uses sigaltstack so this doesn't need to
-# also cover signal frame size.
+# most, about 9700 bytes with ELFv2 and 10100 bytes with ELFv1.  Go uses
+# sigaltstack so this doesn't need to also cover signal frame size.
+#if _CALL_ELF == 2
 #define BACKOFF 11264
+#else
+#define BACKOFF 11776
+#endif
 # Large excess allocated when calling non-split-stack code.
 #define NON_SPLIT_STACK 0x100000
 

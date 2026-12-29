@@ -81,14 +81,14 @@
 
 # It also has to be enough for the C++ runtime, which has no split
 # stacks: a function can throw an exception close to the end of its
-# stack, and GNU ld does not give it more.  The first exception needs
-# the most: 3000 bytes in 32-bit code, and about 5300 bytes in 64-bit
-# code when the dynamic loader saves the AVX-512 registers.  Both
-# numbers contain the 256 bytes that a small function may use without
-# a check.
+# stack, and GNU ld does not give it more.  In 32-bit code, a call of
+# pthread_exit needs the most, 3700 bytes.  In 64-bit code, it is the
+# first exception, which needs about 5300 bytes when the dynamic loader
+# saves the AVX-512 registers.  Both numbers contain the 256 bytes that
+# a small function may use without a check.
 
 #ifndef __x86_64__
-#define BACKOFF (3584)
+#define BACKOFF (4352)
 #else
 #define BACKOFF (6144)
 #endif
