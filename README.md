@@ -28,15 +28,63 @@ g++ -std=c++20 prog.cc -lstdc++exp
   function that releases it after the fiber has ended.
 
 - With `-fsplit-stack`, the stacks from the library grow when they are
-  too small, but those from the program do not.  This is available on
-  GNU/Linux with glibc for all processors that support fibers, except Arm
-  before ARMv6K.
+  too small, but those from the program do not.  The table below shows
+  the platforms that support this.
 
 - As an extension, `std::experimental::unwind()` ends a suspended fiber
   early and destroys the objects on its stack.
 
 For details, see "Fibers" in the libstdc++ manual, in the file
 libstdc++-v3/doc/xml/manual/using.xml.
+
+## Supported platforms:
+
+The table shows which platforms support fibers, and where their stacks can
+grow with `-fsplit-stack`:
+
+| System          | Processor                     | Target                  | `fiber_context` | `-fsplit-stack` | Tested     |
+|:----------------|:------------------------------|:------------------------|:---------------:|:---------------:|:-----------|
+| GNU/Linux       | x86-64                        | x86_64-linux-gnu        |       yes       |       yes       | yes        |
+| GNU/Linux       | x86-64, x32 ABI               | x86_64-linux-gnux32     |       yes       |       yes       | yes        |
+| GNU/Linux       | i386                          | i686-linux-gnu          |       yes       |       yes       | yes        |
+| GNU/Linux       | AArch64                       | aarch64-linux-gnu       |       yes       |       yes       | in QEMU    |
+| GNU/Linux       | Alpha                         | alpha-linux-gnu         |       yes       |       yes       | in QEMU    |
+| GNU/Linux       | 32-bit Arm, ARMv6K or later   | arm-linux-gnueabihf     |       yes       |       yes       | in QEMU    |
+| GNU/Linux       | 32-bit Arm, ARMv5T to ARMv6   | arm-linux-gnueabi       |       yes       |       no        | in QEMU    |
+| GNU/Linux       | 64-bit LoongArch              | loongarch64-linux-gnu   |       yes       |       yes       | in QEMU    |
+| GNU/Linux       | MIPS, o32 ABI                 | mipsel-linux-gnu        |       yes       |       yes       | in QEMU    |
+| GNU/Linux       | MIPS, n64 ABI                 | mips64el-linux-gnuabi64 |       yes       |       yes       | in QEMU    |
+| GNU/Linux       | 32-bit PowerPC                | powerpc-linux-gnu       |       yes       |       yes       | in QEMU    |
+| GNU/Linux       | 64-bit PowerPC, big endian    | powerpc64-linux-gnu     |       yes       |       yes       | in QEMU    |
+| GNU/Linux       | 64-bit PowerPC, little endian | powerpc64le-linux-gnu   |       yes       |       yes       | in QEMU    |
+| GNU/Linux       | 32-bit RISC-V                 | riscv32-linux-gnu       |       yes       |       yes       | in QEMU    |
+| GNU/Linux       | 64-bit RISC-V                 | riscv64-linux-gnu       |       yes       |       yes       | in QEMU    |
+| GNU/Linux       | S/390, 64-bit                 | s390x-linux-gnu         |       yes       |       yes       | in QEMU    |
+| GNU/Linux       | 64-bit SPARC                  | sparc64-linux-gnu       |       yes       |       yes       | in QEMU    |
+| Linux with musl | x86-64                        | x86_64-linux-musl       |       yes       |       no        | yes        |
+| macOS           | x86-64                        | x86_64-apple-darwin     |       yes       |       no        | in Darling |
+| macOS           | AArch64                       | aarch64-apple-darwin    |       no        |       no        |            |
+| AIX             | PowerPC, 64-bit programs      | powerpc-ibm-aix7.2      |       yes       |       no        | partly     |
+| AIX             | PowerPC, 32-bit programs      | powerpc-ibm-aix7.2      |       no        |       no        |            |
+| Windows         | all                           | x86_64-w64-mingw32      |       no        |       no        |            |
+
+GNU/Linux means Linux with glibc.  Tested means that the tests for fibers
+and split stacks in the testsuite of GCC pass.  They ran in the emulator
+QEMU for other processors than x86, and with Darling on Linux for macOS.
+For AIX, only the tests in C and the unwinder ran, also in QEMU.  GCC
+itself does not support macOS on AArch64 yet.
+
+`-fsplit-stack` needs glibc, because the limit of the stack is in a field
+of glibc's data for each thread.  SPARC needs at least glibc 2.20, 32-bit
+PowerPC needs 2.19, and 64-bit PowerPC needs 2.18.  Released versions of
+GCC only support this option on x86, 64-bit PowerPC and S/390.
+
+Fibers are not available in Thumb-1, MIPS16 and microMIPS code, on 32-bit
+SPARC, and with the ABIs n32 on MIPS and ILP32 on AArch64 and LoongArch.
+They should also work with musl on other processors, and on other systems
+with ELF files, such as FreeBSD, but this is not tested.  A program can
+check the macro `__cpp_lib_experimental_fiber_context`, which the header
+only defines if the target supports fibers.
 
 ## Performance:
 
