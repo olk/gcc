@@ -483,15 +483,26 @@ __morestack:
 .L1:
 	.cfi_restore_state
 	_CET_ENDBR
+	movl	%eax,-8(%ebp)		# Save exception header.
+
+	call	__morestack_block_signals
+
 	subl	$16,%esp		# Maintain 16 byte alignment.
-	movl	%eax,4(%esp)		# Save exception header.
 	movl	%ebp,(%esp)		# Stack pointer after resume.
 	call	__generic_findstack
 	movl	%ebp,%ecx		# Get the stack pointer.
 	subl	%eax,%ecx		# Subtract available space.
 	addl	$BACKOFF,%ecx		# Back off 512 bytes.
 	movl	%ecx,%gs:0x30		# Save new stack boundary.
-	movl	4(%esp),%eax		# Function argument.
+
+	# Continue on the old stack.  The next function that needs a
+	# new stack segment gets the one that we have just left, while
+	# the unwinder still runs.
+	leal	-44(%ebp),%esp
+
+	call	__morestack_unblock_signals
+
+	movl	-8(%ebp),%eax		# Function argument.
 	movl	%eax,(%esp)
 #ifdef __PIC__
 	call	__x86.get_pc_thunk.bx	# %ebx may not be set up for us.
@@ -670,15 +681,25 @@ __morestack:
 	incsspq	%rcx
 1:
 #endif
-	subq	$16,%rsp		# Maintain 16 byte alignment.
-	movq	%rax,(%rsp)		# Save exception header.
+	movq	%rax,-16(%rbp)		# Save exception header.
+
+	call	__morestack_block_signals
+
 	movq	%rbp,%rdi		# Stack pointer after resume.
 	call	__generic_findstack
 	movq	%rbp,%rcx		# Get the stack pointer.
 	subq	%rax,%rcx		# Subtract available space.
 	addq	$BACKOFF,%rcx		# Back off 1024 bytes.
 	X86_64_SAVE_NEW_STACK_BOUNDARY (cx)
-	movq	(%rsp),%rdi		# Restore exception data for call.
+
+	# Continue on the old stack.  The next function that needs a
+	# new stack segment gets the one that we have just left, while
+	# the unwinder still runs.  (%rbp & 15) == 8.
+	leaq	-72(%rbp),%rsp
+
+	call	__morestack_unblock_signals
+
+	movq	-16(%rbp),%rdi		# Restore exception data for call.
 #ifdef __PIC__
 	call	_Unwind_Resume@PLT	# Resume unwinding.
 #else

@@ -330,12 +330,22 @@ cleanup:
 	addis %r2,%r12,.TOC.-1b@ha
 	addi %r2,%r2,.TOC.-1b@l
 #endif
+	bl JUMP_TARGET(__morestack_block_signals)
+
 	# size_t __generic_findstack (void *stack)
 	mr %r3,%r29
 	bl JUMP_TARGET(__generic_findstack)
 	sub %r3,%r29,%r3
 	addi %r3,%r3,BACKOFF
 	std %r3,-0x7000-64(%r13)	# tcbhead_t.__private_ss
+
+# Continue on the old stack.  The next function that needs a new stack
+# segment gets the one that we have just left, while the unwinder still
+# runs.
+	addi %r1,%r29,-MORESTACK_FRAMESIZE
+
+	bl JUMP_TARGET(__morestack_unblock_signals)
+
 	ld %r3,PARAMREG_SAVE(%r29)
 	bl JUMP_TARGET(_Unwind_Resume)
 #ifndef __PCREL__

@@ -222,6 +222,8 @@ __morestack:
 
 .L1:
 	.cfi_restore_state
+	brasl	%r14, __morestack_block_signals
+
 	lgr	%r2, %r11		# Stack pointer after resume.
 	brasl	%r14, __generic_findstack
 	lgr	%r3, %r11		# Get the stack pointer.
@@ -231,6 +233,14 @@ __morestack:
 	sllg	%r1, %r1, 32
 	ear	%r1, %a1		# Extract thread pointer.
 	stg	%r3, 0x38(%r1)	# Save the new stack boundary.
+
+	# Continue on the old stack.  The next function that needs a
+	# new stack segment gets the one that we have just left, while
+	# the unwinder still runs.
+	lgr	%r15, %r11
+	aghi	%r15, -0xa0
+
+	brasl	%r14, __morestack_unblock_signals
 
 	lgr	%r2, %r6		# Exception header.
 #ifdef __PIC__
