@@ -750,6 +750,18 @@ loongarch_return_in_memory (const_tree type,
   return loongarch_pass_by_reference (cum, arg);
 }
 
+/* Return true if the current function checks the stack when it starts, because
+   of -fsplit-stack.  */
+
+static bool
+loongarch_split_stack_p (void)
+{
+  return (flag_split_stack
+	  && !cfun->machine->naked_p
+	  && !lookup_attribute ("no_split_stack",
+				DECL_ATTRIBUTES (cfun->decl)));
+}
+
 /* Implement TARGET_SETUP_INCOMING_VARARGS.  */
 
 static void
@@ -759,7 +771,7 @@ loongarch_setup_incoming_varargs (cumulative_args_t cum,
 				  int no_rtl)
 {
   CUMULATIVE_ARGS local_cum;
-  int gp_saved;
+  int gp_saved, slots;
 
   /* The caller has advanced CUM up to, but not beyond, the last named
      argument.  Advance a local copy of CUM past the last "real" named
@@ -779,18 +791,24 @@ loongarch_setup_incoming_varargs (cumulative_args_t cum,
   if (gp_saved > (int) (MAX_ARGS_IN_REGISTERS - local_cum.num_gprs))
     gp_saved = MAX_ARGS_IN_REGISTERS - local_cum.num_gprs;
 
+  /* If va_start finds the registers in the frame of __morestack, they are all
+     there.  Use the same layout here.  */
+  slots = gp_saved;
+  if (gp_saved > 0 && loongarch_split_stack_p ())
+    slots = MAX_ARGS_IN_REGISTERS - local_cum.num_gprs;
+
   if (!no_rtl && gp_saved > 0)
     {
       rtx ptr = plus_constant (Pmode, virtual_incoming_args_rtx,
 			       REG_PARM_STACK_SPACE (cfun->decl)
-			       - gp_saved * UNITS_PER_WORD);
+			       - slots * UNITS_PER_WORD);
       rtx mem = gen_frame_mem (BLKmode, ptr);
       set_mem_alias_set (mem, get_varargs_alias_set ());
 
       move_block_from_reg (local_cum.num_gprs + GP_ARG_FIRST, mem, gp_saved);
     }
   if (REG_PARM_STACK_SPACE (cfun->decl) == 0)
-    cfun->machine->varargs_size = gp_saved * UNITS_PER_WORD;
+    cfun->machine->varargs_size = slots * UNITS_PER_WORD;
 }
 
 /* Make the last instruction frame-related and note that it performs
@@ -1443,6 +1461,190 @@ loongarch_expand_prologue (void)
 	  loongarch_set_frame_expr (insn);
 	}
     }
+}
+
+/* -fsplit-stack support.  */
+
+/* A SYMBOL_REF for __morestack.  */
+static GTY(()) rtx morestack_ref;
+
+/* Functions with a frame of at most this size compare the stack pointer with
+   the limit without subtracting the size first.  BACKOFF in
+   libgcc/config/loongarch/morestack.S includes this space.  */
+#define SPLIT_STACK_AVAILABLE 256
+
+/* Load the stack limit of the current thread into DEST.  */
+
+static void
+loongarch_load_split_stack_limit (rtx dest)
+{
+#ifdef TARGET_THREAD_SPLIT_STACK_OFFSET
+  rtx tp = gen_rtx_REG (Pmode, THREAD_POINTER_REGNUM);
+  rtx addr = plus_constant (Pmode, tp, TARGET_THREAD_SPLIT_STACK_OFFSET);
+  loongarch_emit_move (dest, gen_rtx_MEM (Pmode, addr));
+#else
+  (void) dest;
+  gcc_unreachable ();
+#endif
+}
+
+/* Emit the stack check of a function with -fsplit-stack.  It goes before the
+   normal prologue.  If there is not enough stack, __morestack continues the
+   function on a new segment, to which it copies the arguments.  */
+
+void
+loongarch_expand_split_stack_prologue (void)
+{
+  HOST_WIDE_INT frame_size = cfun->machine->frame.total_size;
+
+  gcc_assert (flag_split_stack && reload_completed);
+
+  /* va_start needs the address of the arguments on the stack.  The variadic
+     ones are not copied to a new segment.  */
+  if (cfun->machine->split_stack_varargs_pointer)
+    emit_insn (gen_loongarch_split_stack_argp ());
+
+  if (frame_size == 0 || !loongarch_split_stack_p ())
+    return;
+
+  if (morestack_ref == NULL_RTX)
+    {
+      morestack_ref = gen_rtx_SYMBOL_REF (Pmode, "__morestack");
+      SYMBOL_REF_FLAGS (morestack_ref) |= (SYMBOL_FLAG_LOCAL
+					   | SYMBOL_FLAG_FUNCTION);
+    }
+
+  /* The argument registers, the static chain in $t8 and $t7 can be in use.  */
+  rtx limit = gen_rtx_REG (Pmode, T0_REGNUM);
+  rtx requested = gen_rtx_REG (Pmode, SPLIT_STACK_SP_REGNUM);
+  rtx args_size = gen_rtx_REG (Pmode, SPLIT_STACK_ARGS_SIZE_REGNUM);
+
+  bool small_p = frame_size <= SPLIT_STACK_AVAILABLE;
+  if (!small_p)
+    {
+      rtx offset = GEN_INT (-frame_size);
+      if (!IMM12_OPERAND (-frame_size))
+	{
+	  loongarch_emit_move (requested, offset);
+	  offset = requested;
+	}
+      emit_insn (gen_add3_insn (requested, stack_pointer_rtx, offset));
+    }
+  loongarch_load_split_stack_limit (limit);
+
+  rtx_code_label *enough = gen_label_rtx ();
+  rtx x = gen_rtx_GEU (VOIDmode, small_p ? stack_pointer_rtx : requested,
+		       limit);
+  x = gen_rtx_IF_THEN_ELSE (VOIDmode, x, gen_rtx_LABEL_REF (VOIDmode, enough),
+			    pc_rtx);
+  rtx_insn *insn = emit_jump_insn (gen_rtx_SET (pc_rtx, x));
+  JUMP_LABEL (insn) = enough;
+  LABEL_NUSES (enough)++;
+  add_reg_br_prob_note (insn, profile_probability::very_likely ());
+
+  if (small_p)
+    emit_insn (gen_add3_insn (requested, stack_pointer_rtx,
+			      GEN_INT (-frame_size)));
+
+  /* The part of an argument that is passed in registers is in the frame of this
+     function.  */
+  HOST_WIDE_INT size = (crtl->args.size.to_constant ()
+			- crtl->args.pretend_args_size);
+  loongarch_emit_move (args_size, GEN_INT (size));
+  emit_insn (gen_loongarch_split_stack_call (morestack_ref));
+
+  emit_label (enough);
+}
+
+/* Output an insn of the pattern loongarch_split_stack_call.  OPERANDS[0] is
+   __morestack.  */
+
+const char *
+loongarch_output_split_stack_call (rtx *operands)
+{
+  if (TARGET_CMODEL_NORMAL)
+    return "pcaddi\t$r18,2\n\tb\t%0";
+
+  /* __morestack can be too far away for a B instruction.  The linker makes the
+     jump shorter if it is not, so the address behind it must be a label.  The
+     JIRL instruction cannot set $r18 instead, because GNU ld can replace it
+     with BL, which always sets $ra.  Passes may duplicate the insn, so the
+     label is created here.  */
+  rtx_code_label *label = gen_label_rtx ();
+  rtx xops[2] = { operands[0], label };
+
+  if (HAVE_AS_SUPPORT_CALL36
+      && la_opt_explicit_relocs != EXPLICIT_RELOCS_NONE)
+    {
+      output_asm_insn ("pcaddi\t$r18,%%pcrel_20(%l1)", xops);
+      output_asm_insn ("pcaddu18i\t$r12,%%call36(%0)", xops);
+    }
+  else
+    {
+      output_asm_insn ("la.local\t$r18,%l1", xops);
+      output_asm_insn ("la.local\t$r12,%0", xops);
+    }
+  output_asm_insn ("jirl\t$r0,$r12,0", nullptr);
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (label));
+  return "";
+}
+
+/* Emit the stack check of a dynamic allocation with -fsplit-stack.  Jump to
+   LABEL if there are SIZE bytes available on the stack.  */
+
+void
+loongarch_split_stack_space_check (rtx size, rtx label)
+{
+  rtx limit = gen_reg_rtx (Pmode);
+  loongarch_load_split_stack_limit (limit);
+  rtx requested = expand_simple_binop (Pmode, MINUS, stack_pointer_rtx, size,
+				       NULL_RTX, 1, OPTAB_WIDEN);
+  emit_cmp_and_jump_insns (requested, limit, GEU, NULL_RTX, Pmode, 1, label);
+}
+
+/* Return a register with the address of the arguments on the stack, for
+   va_start.  With -fsplit-stack, they can be on another segment, and the
+   prologue passes their address in a hard register.  */
+
+static rtx
+loongarch_split_stack_varargs_pointer (void)
+{
+  if (!cfun->machine->split_stack_varargs_pointer)
+    {
+      rtx reg = gen_reg_rtx (Pmode);
+      cfun->machine->split_stack_varargs_pointer = reg;
+
+      start_sequence ();
+      emit_move_insn (reg, gen_rtx_REG (Pmode, SPLIT_STACK_ARGP_REGNUM));
+      rtx_insn *seq = end_sequence ();
+
+      push_topmost_sequence ();
+      emit_insn_after (seq, entry_of_function ());
+      pop_topmost_sequence ();
+    }
+  return cfun->machine->split_stack_varargs_pointer;
+}
+
+/* Implement TARGET_EXTRA_LIVE_ON_ENTRY.  */
+
+static void
+loongarch_extra_live_on_entry (bitmap regs)
+{
+  if (cfun->machine->split_stack_varargs_pointer)
+    bitmap_set_bit (regs, SPLIT_STACK_ARGP_REGNUM);
+}
+
+/* Implement TARGET_ASM_FILE_END for systems that need notes about the
+   stack.  */
+
+void
+loongarch_file_end_indicate_exec_stack (void)
+{
+  file_end_indicate_exec_stack ();
+
+  if (flag_split_stack)
+    file_end_indicate_split_stack ();
 }
 
 /* Return nonzero if this function is known to have a null epilogue.
@@ -6271,7 +6473,20 @@ loongarch_expand_conditional_move (rtx *operands)
 static void
 loongarch_va_start (tree valist, rtx nextarg)
 {
-  nextarg = plus_constant (Pmode, nextarg, -cfun->machine->varargs_size);
+  HOST_WIDE_INT offset = cfun->machine->varargs_size;
+
+  /* The offset of the next argument is relative to the part of an argument that
+     the function stores itself, below the arguments on the stack.  */
+  if (loongarch_split_stack_p ())
+    {
+      nextarg = expand_binop (Pmode, add_optab,
+			      loongarch_split_stack_varargs_pointer (),
+			      crtl->args.arg_offset_rtx, NULL_RTX, 0,
+			      OPTAB_LIB_WIDEN);
+      offset += crtl->args.pretend_args_size;
+    }
+
+  nextarg = plus_constant (Pmode, nextarg, -offset);
   std_expand_builtin_va_start (valist, nextarg);
 }
 
@@ -12692,6 +12907,9 @@ loongarch_output_asm_load_canary (rtx reg, rtx canary, rtx tmp)
 
 #undef TARGET_CONDITIONAL_REGISTER_USAGE
 #define TARGET_CONDITIONAL_REGISTER_USAGE loongarch_conditional_register_usage
+
+#undef TARGET_EXTRA_LIVE_ON_ENTRY
+#define TARGET_EXTRA_LIVE_ON_ENTRY loongarch_extra_live_on_entry
 
 #undef TARGET_TRAMPOLINE_INIT
 #define TARGET_TRAMPOLINE_INIT loongarch_trampoline_init

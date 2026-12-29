@@ -40,4 +40,26 @@ static const struct default_options loongarch_option_optimization_table[] =
   { OPT_LEVELS_NONE, 0, NULL, 0 }
 };
 
+/* -fsplit-stack uses a field in the TCB that glibc does not use.  */
+
+static bool
+loongarch_supports_split_stack (bool report,
+				struct gcc_options *opts ATTRIBUTE_UNUSED)
+{
+#ifdef TARGET_THREAD_SPLIT_STACK_OFFSET
+  int abi = opts->x_la_opt_abi_base;
+  if (M_OPT_ABSENT (abi))
+    abi = DEFAULT_ABI_BASE;
+  if (OPTION_GLIBC_P (opts) && ABI_LP64_P (abi))
+    return true;
+#endif
+
+  if (report)
+    error ("%<-fsplit-stack%> currently only supported on GNU/Linux with the LP64 ABIs");
+  return false;
+}
+
+#undef TARGET_SUPPORTS_SPLIT_STACK
+#define TARGET_SUPPORTS_SPLIT_STACK loongarch_supports_split_stack
+
 struct gcc_targetm_common targetm_common = TARGETM_COMMON_INITIALIZER;

@@ -1265,6 +1265,11 @@ struct GTY (()) machine_function
   struct loongarch_frame_info frame;
 
   bool reg_is_wrapped_separately[FIRST_PSEUDO_REGISTER];
+
+  /* With -fsplit-stack, a pseudo register that points to the arguments on the
+     stack, or null if the function does not use va_start.  These arguments
+     can be on another stack segment.  */
+  rtx split_stack_varargs_pointer;
 };
 #endif
 

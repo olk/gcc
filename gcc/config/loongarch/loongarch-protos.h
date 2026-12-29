@@ -62,6 +62,8 @@ enum loongarch_symbol_type {
 extern rtx_insn *loongarch_emit_move (rtx, rtx);
 extern HOST_WIDE_INT loongarch_initial_elimination_offset (int, int);
 extern void loongarch_expand_prologue (void);
+extern void loongarch_expand_split_stack_prologue (void);
+extern void loongarch_split_stack_space_check (rtx, rtx);
 extern void loongarch_expand_epilogue (int);
 extern bool loongarch_can_use_return_insn (void);
 
@@ -93,6 +95,7 @@ extern void loongarch_split_vector_move (rtx, rtx);
 extern const char *loongarch_output_move (rtx *);
 extern const char *loongarch_output_fiber_switch (void);
 extern const char *loongarch_output_fiber_jump (void);
+extern const char *loongarch_output_split_stack_call (rtx *);
 #ifdef RTX_CODE
 extern void loongarch_expand_scc (rtx *);
 extern void loongarch_expand_vec_cmp (rtx *);
@@ -113,6 +116,7 @@ extern HOST_WIDE_INT loongarch_debugger_offset (rtx, HOST_WIDE_INT);
 
 extern void loongarch_output_external (FILE *, tree, const char *);
 extern void loongarch_output_ascii (FILE *, const char *, size_t);
+extern void loongarch_file_end_indicate_exec_stack (void);
 extern bool loongarch_small_data_pattern_p (rtx);
 extern rtx loongarch_rewrite_small_data (rtx);
 extern rtx loongarch_return_addr (int, rtx);

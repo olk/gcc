@@ -85,12 +85,16 @@
   UNSPEC_LA_PCREL_64_PART2
 
   UNSPEC_SSP
+
+  ;; The address of the arguments on the stack with -fsplit-stack
+  UNSPEC_SPLIT_STACK_ARGP
 ])
 
 (define_c_enum "unspecv" [
   ;; Blockage and synchronisation.
   UNSPECV_BLOCKAGE
   UNSPECV_FIBER_JUMP
+  UNSPECV_SPLIT_STACK_CALL
   UNSPECV_DBAR
   UNSPECV_IBAR
 
@@ -123,11 +127,21 @@
 (define_constants
   [(RETURN_ADDR_REGNUM		1)
    (TP_REGNUM			2)
+   (SP_REGNUM			3)
    (A0_REGNUM			4)
    (A1_REGNUM			5)
    (A2_REGNUM			6)
    (T0_REGNUM			12)
    (T1_REGNUM			13)
+   (T2_REGNUM			14)
+   (T3_REGNUM			15)
+   ;; The parameters of __morestack.
+   (SPLIT_STACK_SP_REGNUM	16)
+   (SPLIT_STACK_ARGS_SIZE_REGNUM 17)
+   (SPLIT_STACK_RETURN_REGNUM	18)
+   ;; The address of the arguments on the stack in variadic functions with
+   ;; -fsplit-stack.  The prologue must not change it.
+   (SPLIT_STACK_ARGP_REGNUM	19)
    (S0_REGNUM			23)
 
    (FCC0_REGNUM			64)
@@ -4686,6 +4700,62 @@
 }
   [(set_attr "type" "unknown")
    (set_attr "length" "20")])
+
+;; -fsplit-stack support.
+
+(define_expand "split_stack_prologue"
+  [(const_int 0)]
+  ""
+{
+  loongarch_expand_split_stack_prologue ();
+  DONE;
+})
+
+;; If there are operand 0 bytes available on the stack, jump to operand 1.
+(define_expand "split_stack_space_check"
+  [(match_operand 0)
+   (match_operand 1)]
+  ""
+{
+  loongarch_split_stack_space_check (operands[0], operands[1]);
+  DONE;
+})
+
+;; Set $t7 to the address of the arguments on the stack.  This is not a simple
+;; move: the function stores the arguments that it gets in registers directly
+;; below this address, relative to the stack pointer or the frame pointer.
+;; Alias analysis must not conclude that va_arg cannot read them.
+(define_insn "loongarch_split_stack_argp"
+  [(set (reg:DI SPLIT_STACK_ARGP_REGNUM)
+	(unspec:DI [(reg:DI SP_REGNUM)] UNSPEC_SPLIT_STACK_ARGP))]
+  "TARGET_64BIT"
+  "or\t$r19,$r3,$r0"
+  [(set_attr "type" "move")
+   (set_attr "mode" "DI")])
+
+;; Jump to __morestack, which continues the function behind this insn on a new
+;; stack segment.  The function then returns to __morestack.
+(define_insn "loongarch_split_stack_call"
+  [(set (reg:DI RETURN_ADDR_REGNUM)
+	(unspec_volatile:DI
+	  [(match_operand:DI 0 "symbolic_operand" "")
+	   (reg:DI SPLIT_STACK_SP_REGNUM)
+	   (reg:DI SPLIT_STACK_ARGS_SIZE_REGNUM)
+	   (reg:DI RETURN_ADDR_REGNUM)]
+	  UNSPECV_SPLIT_STACK_CALL))
+   (clobber (reg:DI T0_REGNUM))
+   (clobber (reg:DI T1_REGNUM))
+   (clobber (reg:DI T2_REGNUM))
+   (clobber (reg:DI T3_REGNUM))
+   (clobber (reg:DI SPLIT_STACK_SP_REGNUM))
+   (clobber (reg:DI SPLIT_STACK_ARGS_SIZE_REGNUM))
+   (clobber (reg:DI SPLIT_STACK_RETURN_REGNUM))]
+  "TARGET_64BIT"
+{
+  return loongarch_output_split_stack_call (operands);
+}
+  [(set_attr "type" "unknown")
+   (set_attr "length" "24")])
 
 ;; Call subroutine returning any type.
 (define_expand "untyped_call"

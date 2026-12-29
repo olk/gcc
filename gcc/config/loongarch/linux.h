@@ -55,7 +55,7 @@ along with GCC; see the file COPYING3.  If not see
 /* The default value isn't sufficient in 64-bit mode.  */
 #define STACK_CHECK_PROTECT (TARGET_64BIT ? 16 * 1024 : 12 * 1024)
 
-#define TARGET_ASM_FILE_END file_end_indicate_exec_stack
+#define TARGET_ASM_FILE_END loongarch_file_end_indicate_exec_stack
 
 /* The stack pointer needs to be moved while checking the stack.  */
 #define STACK_CHECK_MOVING_SP 1
@@ -63,3 +63,7 @@ along with GCC; see the file COPYING3.  If not see
 /* Depend on glibc because the libatomic ifunc resolver needs glibc
    ifunc resolver interface.  */
 #define HAVE_IFUNC_FOR_LIBATOMIC_16B (HAVE_AS_16B_ATOMIC && OPTION_GLIBC)
+
+/* The offset of the stack limit for -fsplit-stack from the thread pointer.
+   This is tcbhead_t.private of glibc, which glibc does not use.  */
+#define TARGET_THREAD_SPLIT_STACK_OFFSET (-8)
