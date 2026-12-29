@@ -22846,7 +22846,8 @@ arm_expand_prologue (void)
      inherited from the caller.  */
   if (clobber_ip)
     {
-      if (!arm_r3_live_at_start_p ())
+      if (!arm_r3_live_at_start_p ()
+	  && !(args_to_push && cfun->machine->uses_anonymous_args))
 	insn = emit_set_insn (gen_rtx_REG (SImode, 3), ip_rtx);
       else if (args_to_push == 0)
 	{
