@@ -704,9 +704,10 @@ along with GCC; see the file COPYING3.  If not see
 #define REGMODE_NATURAL_SIZE(MODE) sparc_regmode_natural_size (MODE)
 
 /* Value is 1 if it is OK to rename a hard register FROM to another hard
-   register TO.  We cannot rename %g1 as it may be used before the save
-   register window instruction in the prologue.  */
-#define HARD_REGNO_RENAME_OK(FROM, TO) ((FROM) != 1)
+   register TO.  We cannot rename %g1 and %g4 as they may be used before the
+   save register window instruction in the prologue, where the out registers
+   that contain the arguments look unused.  */
+#define HARD_REGNO_RENAME_OK(FROM, TO) ((FROM) != 1 && (FROM) != 4)
 
 /* Select a register mode required for caller save of hard regno REGNO.
    Contrary to what is documented, the default is not the smallest suitable
