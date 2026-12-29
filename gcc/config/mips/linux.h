@@ -21,6 +21,10 @@ along with GCC; see the file COPYING3.  If not see
 #define GNU_USER_LINK_EMULATION64 "elf64%{EB:b}%{EL:l}tsmip"
 #define GNU_USER_LINK_EMULATIONN32 "elf32%{EB:b}%{EL:l}tsmipn32"
 
+/* The offset of the stack limit for -fsplit-stack from the thread pointer.
+   This is tcbhead_t.private of glibc, which glibc does not use.  */
+#define TARGET_THREAD_SPLIT_STACK_OFFSET (TARGET_64BIT ? -0x7008 : -0x7004)
+
 #define GLIBC_DYNAMIC_LINKER32 \
   "%{mnan=2008:/lib/ld-linux-mipsn8.so.1;:/lib/ld.so.1}"
 #define GLIBC_DYNAMIC_LINKER64 \

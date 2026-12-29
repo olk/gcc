@@ -3450,6 +3450,15 @@ struct GTY(())  machine_function {
 
   /* True if the function should generate hazard barrier return.  */
   bool use_hazard_barrier_return_p;
+
+  /* True if the stack check of -fsplit-stack needs the global pointer in $28
+     when the function starts.  This does not affect must_initialize_gp_p.  */
+  bool split_stack_uses_gp_p;
+
+  /* With -fsplit-stack, a pseudo register that points to the arguments on the
+     stack, or null if the function does not use va_start.  These arguments
+     can be on another stack segment.  */
+  rtx split_stack_varargs_pointer;
 };
 #endif
 

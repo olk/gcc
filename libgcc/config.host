@@ -1068,6 +1068,7 @@ mips*-*-netbsd*)			# NetBSD/mips, either endian.
 mips*-*-linux*)				# Linux MIPS, either endian.
 	extra_parts="$extra_parts crtfastmath.o"
 	tmake_file="${tmake_file} t-crtfm"
+	tmake_file="${tmake_file} t-stack mips/t-stack-mips"
 	case ${host} in
 	  mips64r5900* | mipsr5900*)
 	    # The MIPS16 support code uses floating point

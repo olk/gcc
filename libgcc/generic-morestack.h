@@ -96,6 +96,12 @@ register char *thread_pointer __asm__ ("r2");
 #elif defined __loongarch_lp64
 #define STACK_GUARD_VALUE \
   (*(void **) ((char *) __builtin_thread_pointer () - 8))
+#elif defined __mips__ && _MIPS_SIM == _ABI64
+#define STACK_GUARD_VALUE \
+  (*(void **) ((char *) __builtin_thread_pointer () - 0x7008))
+#elif defined __mips__ && _MIPS_SIM == _ABIO32
+#define STACK_GUARD_VALUE \
+  (*(void **) ((char *) __builtin_thread_pointer () - 0x7004))
 #elif defined __riscv && !defined __riscv_32e && !defined __riscv_64e
 #define STACK_GUARD_VALUE \
   (*(void **) ((char *) __builtin_thread_pointer () - __SIZEOF_POINTER__))

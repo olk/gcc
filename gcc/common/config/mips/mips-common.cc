@@ -21,6 +21,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "system.h"
 #include "coretypes.h"
 #include "tm.h"
+#include "diagnostic-core.h"
 #include "common/common-target.h"
 #include "common/common-target-def.h"
 #include "opts.h"
@@ -56,6 +57,24 @@ mips_handle_option (struct gcc_options *opts,
     }
 }
 
+/* Implement TARGET_SUPPORTS_SPLIT_STACK.  -fsplit-stack uses a field in the
+   TCB that glibc does not use.  */
+
+static bool
+mips_supports_split_stack (bool report,
+			   struct gcc_options *opts ATTRIBUTE_UNUSED)
+{
+#ifdef TARGET_THREAD_SPLIT_STACK_OFFSET
+  if (OPTION_GLIBC_P (opts)
+      && (opts->x_mips_abi == ABI_32 || opts->x_mips_abi == ABI_64))
+    return true;
+#endif
+
+  if (report)
+    error ("%<-fsplit-stack%> currently only supported on GNU/Linux with the o32 and n64 ABIs");
+  return false;
+}
+
 #undef TARGET_DEFAULT_TARGET_FLAGS
 #define TARGET_DEFAULT_TARGET_FLAGS		\
   (TARGET_DEFAULT				\
@@ -64,5 +83,7 @@ mips_handle_option (struct gcc_options *opts,
    | MASK_CHECK_ZERO_DIV)
 #undef TARGET_HANDLE_OPTION
 #define TARGET_HANDLE_OPTION mips_handle_option
+#undef TARGET_SUPPORTS_SPLIT_STACK
+#define TARGET_SUPPORTS_SPLIT_STACK mips_supports_split_stack
 
 struct gcc_targetm_common targetm_common = TARGETM_COMMON_INITIALIZER;

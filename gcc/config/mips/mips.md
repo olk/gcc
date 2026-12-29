@@ -138,6 +138,8 @@
   ;; Blockage and synchronisation.
   UNSPEC_BLOCKAGE
   UNSPEC_FIBER_JUMP
+  UNSPEC_SPLIT_STACK_ARGP
+  UNSPEC_SPLIT_STACK_CALL
   UNSPEC_CLEAR_HAZARD
   UNSPEC_RDHWR
   UNSPEC_SYNCI
@@ -181,6 +183,11 @@
    (RETURN_ADDR_REGNUM		31)
    (CPRESTORE_SLOT_REGNUM	76)
    (GOT_VERSION_REGNUM		79)
+
+   ;; The address of the arguments on the stack in variadic functions with
+   ;; -fsplit-stack.  The prologue does not change this register, and _mcount
+   ;; preserves it.
+   (SPLIT_STACK_ARGP_REGNUM	2)
 
    ;; PIC long branch sequences are never longer than 100 bytes.
    (MAX_PIC_BRANCH_LENGTH	100)
@@ -6819,6 +6826,69 @@
   [(set_attr "type" "unknown")
    (set_attr "can_delay" "no")
    (set_attr "mode" "<MODE>")])
+
+;; -fsplit-stack support.
+
+(define_expand "split_stack_prologue"
+  [(const_int 0)]
+  ""
+{
+  mips_expand_split_stack_prologue ();
+  DONE;
+})
+
+;; If there are operand 0 bytes available on the stack, jump to operand 1.
+(define_expand "split_stack_space_check"
+  [(match_operand 0)
+   (match_operand 1)]
+  ""
+{
+  mips_split_stack_space_check (operands[0], operands[1]);
+  DONE;
+})
+
+;; Set $2 to the address of the arguments on the stack.  This is not a simple
+;; move: the function stores the arguments that it gets in registers next to
+;; this address, relative to the stack pointer or the frame pointer, and alias
+;; analysis must not conclude that va_arg cannot read them.  The register is not
+;; an operand, because no pass may choose another one, which __morestack or
+;; _mcount could change.
+(define_insn "@mips_split_stack_argp<mode>"
+  [(set (reg:P SPLIT_STACK_ARGP_REGNUM)
+	(unspec:P [(reg:P 29)] UNSPEC_SPLIT_STACK_ARGP))]
+  "!TARGET_COMPRESSION"
+  "move\t$2,%$"
+  [(set_attr "type" "move")
+   (set_attr "mode" "<MODE>")])
+
+;; If operand 0 is not zero, jump to __morestack, which continues the function
+;; behind this insn on a new stack segment.  The function then returns to
+;; __morestack.
+;;
+;; Operand 1 is the stack pointer that the function needs, or its offset from
+;; the current one.  Operand 2 is the size of the arguments on the stack.  The
+;; size is a multiple of 4, and bit 0 asks __morestack to store the registers
+;; for arguments in the frame of the caller.  Operand 3 is $25 or $28, from
+;; which the address of __morestack can be computed, or zero if the code can use
+;; the address directly.
+(define_insn "@mips_split_stack_call<mode>"
+  [(unspec_volatile [(match_operand:P 0 "register_operand" "d")
+		     (match_operand:P 1 "arith_operand" "dI")
+		     (match_operand 2 "const_int_operand")
+		     (match_operand:P 3 "reg_or_0_operand" "dJ")]
+		    UNSPEC_SPLIT_STACK_CALL)
+   (clobber (reg:P 3))
+   (clobber (reg:P 12))
+   (clobber (reg:P 13))
+   (clobber (reg:P 14))
+   (clobber (reg:P 24))]
+  "!TARGET_COMPRESSION"
+{
+  return mips_output_split_stack_call (operands);
+}
+  [(set_attr "type" "unknown")
+   (set_attr "mode" "none")
+   (set_attr "insn_count" "11")])
 
 (define_expand "epilogue"
   [(const_int 2)]

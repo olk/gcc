@@ -7124,6 +7124,29 @@ mips_build_builtin_va_list (void)
     return ptr_type_node;
 }
 
+/* Return a register with the address of the arguments on the stack, for
+   va_start.  With -fsplit-stack, they can be on another segment, and the
+   prologue passes their address in a hard register.  */
+
+static rtx
+mips_split_stack_varargs_pointer (void)
+{
+  if (!cfun->machine->split_stack_varargs_pointer)
+    {
+      rtx reg = gen_reg_rtx (Pmode);
+      cfun->machine->split_stack_varargs_pointer = reg;
+
+      start_sequence ();
+      emit_move_insn (reg, gen_rtx_REG (Pmode, SPLIT_STACK_ARGP_REGNUM));
+      rtx_insn *seq = end_sequence ();
+
+      push_topmost_sequence ();
+      emit_insn_after (seq, entry_of_function ());
+      pop_topmost_sequence ();
+    }
+  return cfun->machine->split_stack_varargs_pointer;
+}
+
 /* Implement TARGET_EXPAND_BUILTIN_VA_START.  */
 
 static void
@@ -7201,6 +7224,19 @@ mips_va_start (tree valist, rtx nextarg)
     }
   else
     {
+      if (flag_split_stack
+	  && !lookup_attribute ("no_split_stack",
+				DECL_ATTRIBUTES (cfun->decl)))
+	{
+	  nextarg = expand_binop (Pmode, add_optab,
+				  mips_split_stack_varargs_pointer (),
+				  crtl->args.arg_offset_rtx, NULL_RTX, 0,
+				  OPTAB_LIB_WIDEN);
+	  /* The argument pointer is below the arguments on the stack if one
+	     argument is split between registers and the stack.  */
+	  nextarg = plus_constant (Pmode, nextarg,
+				   -crtl->args.pretend_args_size);
+	}
       nextarg = plus_constant (Pmode, nextarg, -cfun->machine->varargs_size);
       std_expand_builtin_va_start (valist, nextarg);
     }
@@ -11771,6 +11807,9 @@ mips_initial_elimination_offset (int from, int to)
 static void
 mips_extra_live_on_entry (bitmap regs)
 {
+  if (cfun->machine->split_stack_varargs_pointer)
+    bitmap_set_bit (regs, SPLIT_STACK_ARGP_REGNUM);
+
   if (TARGET_USE_GOT)
     {
       /* PIC_FUNCTION_ADDR_REGNUM is live if we need it to set up
@@ -12314,7 +12353,7 @@ mips_output_function_prologue (FILE *file)
   /* Handle the initialization of $gp for SVR4 PIC, if applicable.
      Also emit the ".set noreorder; .set nomacro" sequence for functions
      that need it.  */
-  if (mips_must_initialize_gp_p ()
+  if ((mips_must_initialize_gp_p () || cfun->machine->split_stack_uses_gp_p)
       && mips_current_loadgp_style () == LOADGP_OLDABI)
     {
       if (TARGET_MIPS16)
@@ -12913,6 +12952,137 @@ mips_expand_prologue (void)
      the call to mcount.  */
   if (crtl->profile)
     emit_insn (gen_blockage ());
+}
+
+/* -fsplit-stack support.  */
+
+/* Functions with a frame of at most this size compare the stack pointer with
+   the limit without subtracting the size first.  BACKOFF in
+   libgcc/config/mips/morestack.S includes this space.  */
+#define SPLIT_STACK_AVAILABLE 256
+
+/* Return the memory with the stack limit of the current thread.  TP contains
+   the thread pointer.  */
+
+static rtx
+mips_split_stack_limit (rtx tp)
+{
+#ifdef TARGET_THREAD_SPLIT_STACK_OFFSET
+  return gen_rtx_MEM (Pmode, plus_constant (Pmode, tp,
+					    TARGET_THREAD_SPLIT_STACK_OFFSET));
+#else
+  (void) tp;
+  gcc_unreachable ();
+#endif
+}
+
+/* Emit the stack check of a function with -fsplit-stack.  It goes before the
+   normal prologue.  If there is not enough stack, __morestack continues the
+   function on a new segment, to which it copies the arguments.  */
+
+void
+mips_expand_split_stack_prologue (void)
+{
+  HOST_WIDE_INT size = cfun->machine->frame.total_size;
+
+  gcc_assert (flag_split_stack && reload_completed);
+
+  /* An interrupt handler does not run on the stack of a thread.  */
+  if (cfun->machine->interrupt_handler_p
+      || (size == 0 && !cfun->machine->split_stack_varargs_pointer))
+    return;
+
+  if (TARGET_COMPRESSION)
+    {
+      sorry ("%qs for MIPS16 and microMIPS functions", "-fsplit-stack");
+      return;
+    }
+
+  /* va_start needs the address of the arguments on the stack.  The variadic
+     ones are not copied to a new segment.  */
+  if (cfun->machine->split_stack_varargs_pointer)
+    emit_insn (gen_mips_split_stack_argp (Pmode));
+  if (size == 0)
+    return;
+
+  /* The register from which __morestack can be found.  */
+  rtx base = const0_rtx;
+  if (TARGET_ABICALLS && !TARGET_ABSOLUTE_ABICALLS)
+    {
+      if (TARGET_NEWABI)
+	/* The normal prologue sets up the global pointer later.  */
+	base = gen_rtx_REG (Pmode, PIC_FUNCTION_ADDR_REGNUM);
+      else
+	{
+	  /* mips_output_function_prologue sets it up before this code.  */
+	  gcc_assert (mips_current_loadgp_style () == LOADGP_OLDABI);
+	  cfun->machine->split_stack_uses_gp_p = true;
+	  base = pic_offset_table_rtx;
+	}
+    }
+
+  /* The registers for arguments, the static chain ($15), $2, $25 and $28 can
+     be in use.  */
+  rtx limit = gen_rtx_REG (Pmode, TLS_GET_TP_REGNUM);
+  rtx tp = gen_rtx_UNSPEC (Pmode, gen_rtvec (1, const0_rtx),
+			   UNSPEC_TLS_GET_TP);
+  emit_insn (gen_rtx_SET (limit, tp));
+  mips_emit_move (limit, mips_split_stack_limit (limit));
+
+  rtx requested = GEN_INT (-size);
+  if (size <= SPLIT_STACK_AVAILABLE)
+    mips_emit_binary (LTU, limit, stack_pointer_rtx, limit);
+  else
+    {
+      requested = gen_rtx_REG (Pmode, GP_REG_FIRST + 12);
+      if (SMALL_OPERAND (-size))
+	{
+	  emit_insn (gen_add3_insn (requested, stack_pointer_rtx,
+				    GEN_INT (-size)));
+	  mips_emit_binary (LTU, limit, requested, limit);
+	}
+      else
+	{
+	  rtx wrapped = gen_rtx_REG (Pmode, GP_REG_FIRST + 13);
+	  mips_emit_move (requested, gen_int_mode (size, Pmode));
+	  emit_insn (gen_sub3_insn (requested, stack_pointer_rtx, requested));
+	  mips_emit_binary (LTU, limit, requested, limit);
+	  mips_emit_binary (LTU, wrapped, stack_pointer_rtx, requested);
+	  mips_emit_binary (IOR, limit, limit, wrapped);
+	}
+    }
+
+  /* The part of an argument that comes in registers is not on the stack.  */
+  HOST_WIDE_INT args_size = crtl->args.size;
+  args_size -= crtl->args.pretend_args_size;
+  if (args_size > 0x7fffffff)
+    sorry ("%qs for functions with more than 2 GiB of arguments on the stack",
+	   "-fsplit-stack");
+  /* An o32 function finds its variadic register arguments in the frame of the
+     caller.  Other functions cannot be sure that the caller has provided this
+     area, see frame-header-opt.cc.  With n64, __morestack always stores the
+     registers at the right place.  */
+  if (TARGET_OLDABI && cfun->machine->split_stack_varargs_pointer)
+    args_size |= 1;
+  emit_insn (gen_mips_split_stack_call (Pmode, limit, requested,
+					GEN_INT (args_size), base));
+}
+
+/* Emit the stack check of a dynamic allocation with -fsplit-stack.  Jump to
+   LABEL if there are SIZE bytes available on the stack.  */
+
+void
+mips_split_stack_space_check (rtx size, rtx label)
+{
+  rtx limit = force_reg (Pmode, mips_split_stack_limit (mips_get_tp ()));
+  rtx requested = expand_simple_binop (Pmode, MINUS, stack_pointer_rtx, size,
+				       NULL_RTX, 1, OPTAB_WIDEN);
+  rtx more = gen_reg_rtx (Pmode);
+  rtx wrapped = gen_reg_rtx (Pmode);
+  mips_emit_binary (LTU, more, requested, limit);
+  mips_emit_binary (LTU, wrapped, stack_pointer_rtx, requested);
+  mips_emit_binary (IOR, more, more, wrapped);
+  emit_cmp_and_jump_insns (more, const0_rtx, EQ, NULL_RTX, Pmode, 1, label);
 }
 
 /* Attach all pending register saves to the previous instruction.
@@ -14322,6 +14492,100 @@ const char *
 mips_output_fiber_jump (void)
 {
   mips_output_fiber_resume ();
+  return "";
+}
+
+/* Output an insn of the pattern mips_split_stack_call<mode> with the given
+   OPERANDS.  __morestack gets these values in registers:
+
+   $12  the stack pointer that the function needs
+   $13  the size of the arguments on the stack
+   $14  the address behind this insn
+   $24  the address of __morestack
+
+   $31 still contains the return address of the function.
+
+   The branch belongs to this insn.  If it were an insn of its own, the other
+   code could move to the end of the function, and a long branch needs $28 or
+   the cprestore slot, which the normal prologue sets up later.  */
+
+const char *
+mips_output_split_stack_call (rtx *operands)
+{
+  HOST_WIDE_INT args_size = INTVAL (operands[2]);
+  rtx xops[] = { operands[0], operands[1], operands[2], operands[3],
+		 gen_label_rtx (), XEXP (DECL_RTL (current_function_decl), 0),
+		 GEN_INT (args_size >> 16) };
+
+  output_asm_insn ("%(%<beq\t%0,%.,%l4", xops);
+  /* The next instruction is in the delay slot.  */
+  if (SMALL_OPERAND (args_size))
+    output_asm_insn ("li\t$13,%2", xops);
+  else
+    {
+      output_asm_insn ("lui\t$13,%6", xops);
+      output_asm_insn ("ori\t$13,$13,%x2", xops);
+    }
+
+  if (REG_P (operands[3]))
+    {
+      /* __morestack is a local symbol, but other object files define it, so
+	 its GOT entry contains the whole address.  */
+      if (TARGET_NEWABI)
+	{
+	  output_asm_insn ("lui\t$24,%%hi(%%neg(%%gp_rel(%5)))", xops);
+	  output_asm_insn ("daddu\t$24,$24,%3", xops);
+	  output_asm_insn ("daddiu\t$24,$24,%%lo(%%neg(%%gp_rel(%5)))", xops);
+	  if (TARGET_XGOT)
+	    {
+	      output_asm_insn ("lui\t$3,%%got_hi(__morestack)", xops);
+	      output_asm_insn ("daddu\t$24,$24,$3", xops);
+	      output_asm_insn ("ld\t$24,%%got_lo(__morestack)($24)", xops);
+	    }
+	  else
+	    output_asm_insn ("ld\t$24,%%got_disp(__morestack)($24)", xops);
+	}
+      else
+	{
+	  if (TARGET_XGOT)
+	    {
+	      output_asm_insn ("lui\t$24,%%got_hi(__morestack)", xops);
+	      output_asm_insn ("addu\t$24,$24,%3", xops);
+	      output_asm_insn ("lw\t$24,%%got_lo(__morestack)($24)", xops);
+	    }
+	  else
+	    output_asm_insn ("lw\t$24,%%got(__morestack)(%3)", xops);
+	  if (ISA_HAS_LOAD_DELAY)
+	    output_asm_insn ("nop", xops);
+	}
+    }
+  else if (ABI_HAS_64BIT_SYMBOLS)
+    {
+      output_asm_insn ("lui\t$24,%%highest(__morestack)", xops);
+      output_asm_insn ("daddiu\t$24,$24,%%higher(__morestack)", xops);
+      output_asm_insn ("dsll\t$24,$24,16", xops);
+      output_asm_insn ("daddiu\t$24,$24,%%hi(__morestack)", xops);
+      output_asm_insn ("dsll\t$24,$24,16", xops);
+      output_asm_insn ("daddiu\t$24,$24,%%lo(__morestack)", xops);
+    }
+  else
+    {
+      output_asm_insn ("lui\t$24,%%hi(__morestack)", xops);
+      output_asm_insn (TARGET_64BIT
+		       ? "daddiu\t$24,$24,%%lo(__morestack)"
+		       : "addiu\t$24,$24,%%lo(__morestack)", xops);
+    }
+
+  output_asm_insn ("jalr\t$14,$24", xops);
+  if (!REG_P (operands[1]))
+    output_asm_insn (TARGET_64BIT ? "daddiu\t$12,%$,%1%>%)"
+		     : "addiu\t$12,%$,%1%>%)", xops);
+  else if (REGNO (operands[1]) != GP_REG_FIRST + 12)
+    output_asm_insn ("move\t$12,%1%>%)", xops);
+  else
+    output_asm_insn ("nop%>%)", xops);
+  targetm.asm_out.internal_label (asm_out_file, "L",
+				  CODE_LABEL_NUMBER (xops[4]));
   return "";
 }
 
@@ -21893,8 +22157,9 @@ mips_trampoline_init (rtx m_tramp, tree fndecl, rtx chain_value)
 }
 
 /* If this is the first call of _mcount, it can go through the dynamic loader,
-   which changes the static chain register.  Output code that saves it on the
-   stack if SAVE_P and that restores it otherwise.  */
+   which changes the static chain register and the register with the pointer to
+   the variadic arguments.  Output code that saves these registers on the stack
+   if SAVE_P and that restores them otherwise.  */
 
 static void
 mips_output_profiler_regs (FILE *file, bool save_p)
@@ -21902,7 +22167,7 @@ mips_output_profiler_regs (FILE *file, bool save_p)
   const char *op, *sp = reg_names[STACK_POINTER_REGNUM];
   int size = TARGET_NEWABI ? 2 * UNITS_PER_WORD : 4 * UNITS_PER_WORD;
 
-  if (!cfun->static_chain_decl)
+  if (!cfun->static_chain_decl && !cfun->machine->split_stack_varargs_pointer)
     return;
 
   if (save_p)
@@ -21916,7 +22181,12 @@ mips_output_profiler_regs (FILE *file, bool save_p)
   else
     op = TARGET_64BIT ? "ld" : "lw";
 
-  fprintf (file, "\t%s\t%s,0(%s)\n", op, reg_names[STATIC_CHAIN_REGNUM], sp);
+  if (cfun->static_chain_decl)
+    fprintf (file, "\t%s\t%s,0(%s)\n", op, reg_names[STATIC_CHAIN_REGNUM],
+	     sp);
+  if (cfun->machine->split_stack_varargs_pointer)
+    fprintf (file, "\t%s\t%s,%d(%s)\n", op, reg_names[SPLIT_STACK_ARGP_REGNUM],
+	     UNITS_PER_WORD, sp);
   /* The assembler restores $gp relative to the stack pointer that the
      function has without these words.  */
   if (!TARGET_NEWABI && TARGET_ABICALLS_PIC2)
@@ -23416,6 +23686,9 @@ mips_asm_file_end (void)
 {
   if (NEED_INDICATE_EXEC_STACK)
     file_end_indicate_exec_stack ();
+
+  if (flag_split_stack)
+    file_end_indicate_split_stack ();
 }
 
 /* Implement TARGET_C_MODE_FOR_FLOATING_TYPE.  Return TFmode or DFmode
