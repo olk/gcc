@@ -37,6 +37,10 @@ along with GCC; see the file COPYING3.  If not see
 
 #define ICACHE_FLUSH_FUNC "__riscv_flush_icache"
 
+/* The offset of the stack limit for -fsplit-stack from the thread pointer.
+   This is tcbhead_t.private of glibc, which glibc does not use.  */
+#define TARGET_THREAD_SPLIT_STACK_OFFSET (TARGET_64BIT ? -8 : -4)
+
 #define CPP_SPEC "%{pthread:-D_REENTRANT}"
 
 #define LD_EMUL_SUFFIX \

@@ -100,6 +100,9 @@
   ;; Stack Smash Protector
   UNSPEC_SSP_SET
   UNSPEC_SSP_TEST
+
+  ;; The address of the arguments on the stack with -fsplit-stack
+  UNSPEC_SPLIT_STACK_ARGP
 ])
 
 (define_c_enum "unspecv" [
@@ -122,6 +125,8 @@
   ;; Blockage and synchronization.
   UNSPECV_BLOCKAGE
   UNSPECV_FIBER_JUMP
+  UNSPECV_SPLIT_STACK_CALL
+  UNSPECV_SPLIT_STACK_CHECK
   UNSPECV_FENCE
   UNSPECV_FENCE_I
 
@@ -175,6 +180,13 @@
    (S9_REGNUM			25)
    (S10_REGNUM			26)
    (S11_REGNUM			27)
+
+   ;; The address of the arguments on the stack in variadic functions with
+   ;; -fsplit-stack.  The prologue must not change it.
+   (SPLIT_STACK_ARGP_REGNUM	29)
+   ;; The parameters of __morestack.
+   (SPLIT_STACK_SP_REGNUM	30)
+   (SPLIT_STACK_ARGS_SIZE_REGNUM	31)
 
    (NORMAL_RETURN		0)
    (SIBCALL_RETURN		1)
@@ -4530,6 +4542,88 @@
 }
   [(set_attr "type" "multi")
    (set_attr "length" "20")])
+
+;; -fsplit-stack support.
+
+(define_expand "split_stack_prologue"
+  [(const_int 0)]
+  ""
+{
+  riscv_expand_split_stack_prologue ();
+  DONE;
+})
+
+;; If there are operand 0 bytes available on the stack, jump to operand 1.
+(define_expand "split_stack_space_check"
+  [(match_operand 0)
+   (match_operand 1)]
+  ""
+{
+  riscv_split_stack_space_check (operands[0], operands[1]);
+  DONE;
+})
+
+;; Set operand 0 to the address of the arguments on the stack.  This is not a
+;; simple move, because the function stores the arguments that it gets in
+;; registers directly below this address, relative to the stack pointer or the
+;; frame pointer.  Alias analysis must not conclude that va_arg cannot read
+;; them.
+(define_insn "@riscv_split_stack_argp<mode>"
+  [(set (match_operand:P 0 "register_operand" "=r")
+	(unspec:P [(reg:P SP_REGNUM)] UNSPEC_SPLIT_STACK_ARGP))]
+  ""
+  "mv\t%0,sp"
+  [(set_attr "type" "move")
+   (set_attr "mode" "<MODE>")])
+
+;; Jump to __morestack, which continues the function behind this insn on a new
+;; stack segment.  The function then returns to __morestack.  A jump to an
+;; address in T0 needs no landing pad.  System calls change the vector
+;; configuration.
+(define_insn "@riscv_split_stack_call<mode>"
+  [(set (reg:P RETURN_ADDR_REGNUM)
+	(unspec_volatile:P
+	  [(match_operand:P 0 "call_insn_operand" "r,S")
+	   (reg:P SPLIT_STACK_SP_REGNUM)
+	   (reg:P SPLIT_STACK_ARGS_SIZE_REGNUM)
+	   (reg:P RETURN_ADDR_REGNUM)]
+	  UNSPECV_SPLIT_STACK_CALL))
+   (clobber (reg:P T0_REGNUM))
+   (clobber (reg:P T1_REGNUM))
+   (clobber (reg:P SPLIT_STACK_SP_REGNUM))
+   (clobber (reg:P SPLIT_STACK_ARGS_SIZE_REGNUM))
+   (clobber (reg:SI VL_REGNUM))
+   (clobber (reg:SI VTYPE_REGNUM))]
+  ""
+  "@
+   jalr\tt0,%0
+   call\tt0,%0"
+  [(set_attr "type" "call")
+   (set_attr "length" "4,8")])
+
+;; Do the same if the stack pointer that the function needs is below the stack
+;; limit in operand 1.
+(define_insn "@riscv_split_stack_check<mode>"
+  [(set (reg:P RETURN_ADDR_REGNUM)
+	(unspec_volatile:P
+	  [(match_operand:P 0 "call_insn_operand" "r,S")
+	   (match_operand:P 1 "register_operand" "r,r")
+	   (reg:P SPLIT_STACK_SP_REGNUM)
+	   (reg:P SPLIT_STACK_ARGS_SIZE_REGNUM)
+	   (reg:P RETURN_ADDR_REGNUM)]
+	  UNSPECV_SPLIT_STACK_CHECK))
+   (clobber (reg:P T0_REGNUM))
+   (clobber (reg:P T1_REGNUM))
+   (clobber (reg:P SPLIT_STACK_SP_REGNUM))
+   (clobber (reg:P SPLIT_STACK_ARGS_SIZE_REGNUM))
+   (clobber (reg:SI VL_REGNUM))
+   (clobber (reg:SI VTYPE_REGNUM))]
+  ""
+  "@
+   bgeu\tt5,%1,1f\;jalr\tt0,%0\n1:
+   bgeu\tt5,%1,1f\;call\tt0,%0\n1:"
+  [(set_attr "type" "call")
+   (set_attr "length" "8,12")])
 
 ;; Call subroutine returning any type.
 

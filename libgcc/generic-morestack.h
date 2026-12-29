@@ -90,6 +90,9 @@ register char *thread_pointer __asm__ ("r2");
 #elif defined __aarch64__ && defined __LP64__
 #define STACK_GUARD_VALUE \
   (*(void **) ((char *) __builtin_thread_pointer () + 8))
+#elif defined __riscv && !defined __riscv_32e && !defined __riscv_64e
+#define STACK_GUARD_VALUE \
+  (*(void **) ((char *) __builtin_thread_pointer () - __SIZEOF_POINTER__))
 #endif
 
 /* The offsets into the arrays used by __splitstack_getcontext and

@@ -974,6 +974,8 @@ __splitstack_find (void *segment_arg, void *sp, size_t *len,
       nsp -= 2 * 160;
 #elif defined __aarch64__
       nsp -= 528;
+#elif defined __riscv
+      nsp -= 16 * sizeof (void *) + 64;
 #else
 #error "unrecognized target"
 #endif

@@ -222,6 +222,11 @@ struct GTY(())  machine_function {
 
   /* The mode switching information for the FRM rounding modes.  */
   struct mode_switching_info mode_sw_info;
+
+  /* With -fsplit-stack, a pseudo register that points to the arguments on the
+     stack, or null if the function does not use va_start.  These arguments
+     can be on another stack segment.  */
+  rtx split_stack_varargs_pointer;
 };
 
 /* Information about a single argument.  */
@@ -8760,12 +8765,64 @@ riscv_warn_func_return (tree decl)
   return !riscv_naked_function_p (decl);
 }
 
+/* Implement TARGET_EXTRA_LIVE_ON_ENTRY.  */
+
+static void
+riscv_extra_live_on_entry (bitmap regs)
+{
+  if (cfun->machine->split_stack_varargs_pointer)
+    bitmap_set_bit (regs, SPLIT_STACK_ARGP_REGNUM);
+}
+
+/* If the function can run on a new stack segment, return a register with the
+   address of its arguments on the stack, for va_start.  They are not copied to
+   the new segment, and the prologue passes their address in a hard register.
+   Return null for other functions.  */
+
+static rtx
+riscv_split_stack_varargs_pointer (void)
+{
+  if (!flag_split_stack
+      || cfun->machine->naked_p
+      || lookup_attribute ("no_split_stack", DECL_ATTRIBUTES (cfun->decl)))
+    return NULL_RTX;
+
+  if (!cfun->machine->split_stack_varargs_pointer)
+    {
+      rtx reg = gen_reg_rtx (Pmode);
+      cfun->machine->split_stack_varargs_pointer = reg;
+
+      start_sequence ();
+      emit_move_insn (reg, gen_rtx_REG (Pmode, SPLIT_STACK_ARGP_REGNUM));
+      rtx_insn *seq = end_sequence ();
+
+      push_topmost_sequence ();
+      emit_insn_after (seq, entry_of_function ());
+      pop_topmost_sequence ();
+    }
+  return cfun->machine->split_stack_varargs_pointer;
+}
+
 /* Implement TARGET_EXPAND_BUILTIN_VA_START.  */
 
 static void
 riscv_va_start (tree valist, rtx nextarg)
 {
-  nextarg = plus_constant (Pmode, nextarg, -cfun->machine->varargs_size);
+  /* The function stores the variadic arguments that it gets in registers
+     directly below the others.  __morestack does the same on the old
+     stack.  */
+  HOST_WIDE_INT offset = -cfun->machine->varargs_size;
+
+  if (rtx args = riscv_split_stack_varargs_pointer ())
+    {
+      /* Unlike this register, the argument pointer is below the space for the
+	 first part of an argument that is only partly on the stack.  */
+      nextarg = expand_binop (Pmode, add_optab, args,
+			      crtl->args.arg_offset_rtx, NULL_RTX, 0,
+			      OPTAB_LIB_WIDEN);
+      offset -= crtl->args.pretend_args_size;
+    }
+  nextarg = plus_constant (Pmode, nextarg, offset);
   std_expand_builtin_va_start (valist, nextarg);
 }
 
@@ -9592,13 +9649,26 @@ riscv_frame_set (rtx mem, rtx reg)
   return set;
 }
 
+/* Return true if some jump in the current function might exceed 1 MiB
+   displacement.  Determine this conservatively.  */
+
+static bool
+riscv_far_jump_possible_p (void)
+{
+  size_t func_size = 0;
+
+  /* Estimate the function length.  */
+  for (rtx_insn *insn = get_insns (); insn; insn = NEXT_INSN (insn))
+    func_size += get_attr_length (insn);
+
+  return func_size * 2 >= 0x100000;
+}
+
 /* Returns true if the current function might contain a far jump.  */
 
 static bool
 riscv_far_jump_used_p ()
 {
-  size_t func_size = 0;
-
   if (cfun->machine->far_jump_used)
     return true;
 
@@ -9608,14 +9678,7 @@ riscv_far_jump_used_p ()
   if (reload_in_progress || reload_completed)
     return false;
 
-  /* Estimate the function length.  */
-  for (rtx_insn *insn = get_insns (); insn; insn = NEXT_INSN (insn))
-    func_size += get_attr_length (insn);
-
-  /* Conservatively determine whether some jump might exceed 1 MiB
-     displacement.  */
-  if (func_size * 2 >= 0x100000)
-    cfun->machine->far_jump_used = true;
+  cfun->machine->far_jump_used = riscv_far_jump_possible_p ();
 
   return cfun->machine->far_jump_used;
 }
@@ -11115,6 +11178,159 @@ riscv_expand_prologue (void)
       else
 	dump_stack_clash_frame_info (NO_PROBE_SMALL_FRAME, true);
     }
+}
+
+/* -fsplit-stack support.  */
+
+/* A SYMBOL_REF for __morestack.  */
+static GTY(()) rtx morestack_ref;
+
+/* Functions with a frame of at most this size compare the stack pointer with
+   the limit without subtracting the size first.  BACKOFF in
+   libgcc/config/riscv/morestack.S includes this space.  */
+#define SPLIT_STACK_AVAILABLE 256
+
+/* Load the stack limit of the current thread into DEST.  */
+
+static void
+riscv_load_split_stack_limit (rtx dest)
+{
+#ifdef TARGET_THREAD_SPLIT_STACK_OFFSET
+  rtx tp = gen_rtx_REG (Pmode, THREAD_POINTER_REGNUM);
+  rtx addr = plus_constant (Pmode, tp, TARGET_THREAD_SPLIT_STACK_OFFSET);
+  riscv_emit_move (dest, gen_rtx_MEM (Pmode, addr));
+#else
+  (void) dest;
+  gcc_unreachable ();
+#endif
+}
+
+/* Set DEST to the stack pointer minus SIZE.  TEMP is a scratch register.  */
+
+static void
+riscv_split_stack_pointer (rtx dest, poly_int64 size, rtx temp)
+{
+  HOST_WIDE_INT const_size;
+
+  if (!size.is_constant (&const_size))
+    {
+      riscv_legitimize_poly_move (Pmode, dest, temp,
+				  gen_int_mode (size, Pmode));
+      emit_insn (gen_sub3_insn (dest, stack_pointer_rtx, dest));
+    }
+  else if (SMALL_OPERAND (-const_size))
+    emit_insn (gen_add3_insn (dest, stack_pointer_rtx, GEN_INT (-const_size)));
+  else
+    {
+      riscv_emit_move (dest, gen_int_mode (-const_size, Pmode));
+      emit_insn (gen_add3_insn (dest, stack_pointer_rtx, dest));
+    }
+}
+
+/* Emit the stack check of a function with -fsplit-stack.  It goes before the
+   normal prologue.  If there is not enough stack, __morestack continues the
+   function on a new segment, to which it copies the arguments.  */
+
+void
+riscv_expand_split_stack_prologue (void)
+{
+  poly_int64 frame_size = cfun->machine->frame.total_size;
+
+  gcc_assert (flag_split_stack && reload_completed);
+
+  if (cfun->machine->naked_p || cfun->machine->interrupt_handler_p)
+    return;
+
+  /* va_start needs the address of the arguments on the stack.  The variadic
+     ones are not copied to a new segment.  */
+  if (cfun->machine->split_stack_varargs_pointer)
+    emit_insn (gen_riscv_split_stack_argp
+		 (Pmode, gen_rtx_REG (Pmode, SPLIT_STACK_ARGP_REGNUM)));
+
+  if (known_eq (frame_size, 0))
+    return;
+
+  /* The system calls in __morestack change the vector registers.  */
+  if (crtl->abi->id () != RISCV_CC_BASE)
+    {
+      sorry ("%qs for functions with a vector calling convention",
+	     "-fsplit-stack");
+      return;
+    }
+
+  if (morestack_ref == NULL_RTX)
+    {
+      morestack_ref = gen_rtx_SYMBOL_REF (Pmode, "__morestack");
+      SYMBOL_REF_FLAGS (morestack_ref) |= (SYMBOL_FLAG_LOCAL
+					   | SYMBOL_FLAG_FUNCTION);
+    }
+
+  /* The argument registers, T4 and T2 or T3 (the static chain) can be in
+     use.  */
+  rtx limit = gen_rtx_REG (Pmode, T1_REGNUM);
+  rtx requested = gen_rtx_REG (Pmode, SPLIT_STACK_SP_REGNUM);
+  rtx args_size = gen_rtx_REG (Pmode, SPLIT_STACK_ARGS_SIZE_REGNUM);
+  rtx morestack = morestack_ref;
+
+  /* The code that calls __morestack can move to the end of the function.  If
+     this is too far away, the branch to it and the jump back change RA, but
+     the function has not saved it yet.  Use a single insn in this case.  */
+  push_topmost_sequence ();
+  bool far_p = riscv_far_jump_possible_p ();
+  pop_topmost_sequence ();
+
+  rtx_code_label *enough = NULL;
+  bool small_p = !far_p && known_le (frame_size, SPLIT_STACK_AVAILABLE);
+  if (!small_p)
+    riscv_split_stack_pointer (requested, frame_size, limit);
+  riscv_load_split_stack_limit (limit);
+
+  if (!far_p)
+    {
+      enough = gen_label_rtx ();
+      riscv_expand_conditional_branch (enough, GEU,
+				       small_p ? stack_pointer_rtx : requested,
+				       limit);
+      rtx_insn *insn = get_last_insn ();
+      JUMP_LABEL (insn) = enough;
+      LABEL_NUSES (enough)++;
+      add_reg_br_prob_note (insn, profile_probability::very_likely ());
+    }
+
+  if (small_p)
+    riscv_split_stack_pointer (requested, frame_size, limit);
+  riscv_emit_move (args_size,
+		   gen_int_mode (crtl->args.size
+				 - crtl->args.pretend_args_size, Pmode));
+
+  if (!call_insn_operand (morestack, Pmode))
+    {
+      /* In the large code model, the address is in the constant pool.  */
+      rtx mem = force_const_mem (Pmode, morestack);
+      morestack = gen_rtx_REG (Pmode, T0_REGNUM);
+      emit_insn (gen_rtx_SET (morestack, mem));
+    }
+
+  if (far_p)
+    emit_insn (gen_riscv_split_stack_check (Pmode, morestack, limit));
+  else
+    {
+      emit_insn (gen_riscv_split_stack_call (Pmode, morestack));
+      emit_label (enough);
+    }
+}
+
+/* Emit the stack check of a dynamic allocation with -fsplit-stack.  Jump to
+   LABEL if there are SIZE bytes available on the stack.  */
+
+void
+riscv_split_stack_space_check (rtx size, rtx label)
+{
+  rtx limit = gen_reg_rtx (Pmode);
+  riscv_load_split_stack_limit (limit);
+  rtx requested = expand_simple_binop (Pmode, MINUS, stack_pointer_rtx, size,
+				       NULL_RTX, 1, OPTAB_WIDEN);
+  emit_cmp_and_jump_insns (requested, limit, GEU, NULL_RTX, Pmode, 1, label);
 }
 
 static rtx
@@ -12622,6 +12838,10 @@ void
 riscv_file_end ()
 {
   file_end_indicate_exec_stack ();
+
+  if (flag_split_stack)
+    file_end_indicate_split_stack ();
+
   unsigned long feature_1_and = 0;
 
   if (is_zicfilp_p ())
@@ -17714,6 +17934,9 @@ riscv_memtag_tag_bitsize ()
 
 #undef TARGET_EXPAND_BUILTIN_VA_START
 #define TARGET_EXPAND_BUILTIN_VA_START riscv_va_start
+
+#undef TARGET_EXTRA_LIVE_ON_ENTRY
+#define TARGET_EXTRA_LIVE_ON_ENTRY riscv_extra_live_on_entry
 
 #undef  TARGET_PROMOTE_FUNCTION_MODE
 #define TARGET_PROMOTE_FUNCTION_MODE riscv_promote_function_mode
