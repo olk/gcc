@@ -15,15 +15,18 @@
 // with this library; see the file COPYING3.  If not see
 // <http://www.gnu.org/licenses/>.
 
-// Switch between fibers: a generator yields the values of a recursion.
+// Compare fibers with coroutines: a generator yields the values of a recursion.
 //
 // fib(n) = fib(n - 1) + fib(n - 2) has F(n + 1) leaves, fib(1) == 1 and
-// fib(0) == 0.  The generator suspends its fiber at each leaf, and the caller
-// adds up the values.  The program prints the time per value for n = 2 to 30,
-// also relative to a plain recursion that passes each value to a callback.
+// fib(0) == 0.  The generator yields the value of each leaf to its caller.
 //
-// This is performance/fibonacci.cpp of Boost.Context, after the generator in
-// "Stackful Coroutine Made Fast",
+// With fiber_context, the recursion runs on one fiber, which suspends at each
+// leaf.  With C++20 coroutines, each call of the recursion is a coroutine, and
+// the caller resumes the innermost one.  The program prints the time per value
+// for n = 2 to 30, and the time of the coroutines relative to the fiber.
+//
+// The generator with a fiber is from performance/fibonacci.cpp of
+// Boost.Context, after "Stackful Coroutine Made Fast",
 // https://photonlibos.github.io/blog/stackful-coroutine-made-fast
 
 // Run the test single-threaded only: TEST_S
@@ -31,10 +34,12 @@
 #include <experimental/fiber_context>
 #include <algorithm>
 #include <chrono>
+#include <coroutine>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <limits>
 #include <span>
 #include <utility>
@@ -69,33 +74,8 @@ namespace
     return b;
   }
 
-  using Callback = void (*)(Digest&, unsigned);
-
-  void
-  consume(Digest& d, unsigned v) noexcept
-  { d.add(v); }
-
-  // This is read at run time, so that the recursion does not inline the call.
-  volatile Callback callback = consume;
-
-  void
-  fibonacci_recursion(int n, Callback f, Digest& d)
-  {
-    if (n < 2)
-      {
-	f(d, n);
-	return;
-      }
-    fibonacci_recursion(n - 1, f, d);
-    fibonacci_recursion(n - 2, f, d);
-  }
-
-  void
-  solve_recursion(int n, Digest& d)
-  { fibonacci_recursion(n, callback, d); }
-
-  // All generators use the same stack.  Allocating one for each of them would
-  // take most of the time for a small n.
+  // All fibers use the same stack.  Allocating one for each of them would take
+  // most of the time for a small n.
   alignas(64) std::byte stack[64 * 1024];
 
   // The recursion on the stack of the fiber.
@@ -113,7 +93,7 @@ namespace
   }
 
   void
-  solve_generator(int n, Digest& d)
+  solve_fiber(int n, Digest& d)
   {
     unsigned value = 0;
     fiber_context generator([n, &value](fiber_context&& caller) {
@@ -123,6 +103,130 @@ namespace
 			    stack, [](std::span<std::byte>) noexcept { });
     while ((generator = std::move(generator).resume()))
       d.add(value);
+  }
+
+  // A generator.  Its coroutine can also yield another generator.  The caller
+  // then resumes the coroutine of that one directly, so that a value does not
+  // pass through all coroutines of the recursion.
+  struct Generator
+  {
+    struct promise_type;
+    using Handle = std::coroutine_handle<promise_type>;
+
+    // Suspend a coroutine and resume another one.
+    struct Transfer
+    {
+      std::coroutine_handle<> target;
+
+      bool
+      await_ready() const noexcept
+      { return false; }
+
+      std::coroutine_handle<>
+      await_suspend(std::coroutine_handle<>) const noexcept
+      { return target; }
+
+      void
+      await_resume() const noexcept
+      { }
+    };
+
+    struct promise_type
+    {
+      // The first generator of the recursion.  Its promise contains the
+      // current value and the coroutine to resume.
+      promise_type* outermost = this;
+      Handle innermost = Handle::from_promise(*this);
+      unsigned value;
+
+      // The coroutine that has yielded this generator, if any.
+      Handle parent;
+
+      Generator
+      get_return_object() noexcept
+      { return Generator(innermost); }
+
+      std::suspend_always
+      initial_suspend() const noexcept
+      { return {}; }
+
+      Transfer
+      final_suspend() noexcept
+      {
+	if (!parent)
+	  return { std::noop_coroutine() };
+	return { outermost->innermost = parent };
+      }
+
+      std::suspend_always
+      yield_value(unsigned v) noexcept
+      {
+	outermost->value = v;
+	return {};
+      }
+
+      Transfer
+      yield_value(const Generator& g) noexcept
+      {
+	promise_type& callee = g.handle.promise();
+	callee.outermost = outermost;
+	callee.parent = Handle::from_promise(*this);
+	return { outermost->innermost = g.handle };
+      }
+
+      void
+      return_void() const noexcept
+      { }
+
+      void
+      unhandled_exception() const noexcept
+      { std::terminate(); }
+    };
+
+    Handle handle;
+
+    explicit
+    Generator(Handle h) noexcept
+    : handle(h)
+    { }
+
+    Generator(Generator&&) = delete;
+
+    ~Generator()
+    { handle.destroy(); }
+
+    // Return false if there are no more values.
+    bool
+    next()
+    {
+      handle.promise().innermost.resume();
+      return !handle.done();
+    }
+
+    unsigned
+    value() const noexcept
+    { return handle.promise().value; }
+  };
+
+  // Each call of the recursion is a coroutine.
+  Generator
+  fibonacci_coroutine(int n)
+  {
+    if (n < 2)
+      {
+	co_yield n;
+	co_return;
+      }
+    co_yield fibonacci_coroutine(n - 1);
+    co_yield fibonacci_coroutine(n - 2);
+  }
+
+  void
+  solve_coroutine(int n, Digest& d)
+  {
+    Generator generator = fibonacci_coroutine(n);
+    while (generator.next())
+      d.add(generator.value());
   }
 
   // The fastest of five runs.  Each run solves fib(n) often enough for about
@@ -154,21 +258,20 @@ int
 main()
 {
   std::printf("%5s %8s %11s %11s %9s\n",
-	      "n", "values", "recursion", "generator", "relative");
+	      "n", "values", "fiber", "coroutine", "relative");
   std::printf("%5s %8s %11s %11s\n", "", "", "[ns/value]", "[ns/value]");
   for (int n = 2; n <= 30; ++n)
     {
       Digest expected, produced;
-      const double recursion = ns_per_value(n, solve_recursion, expected);
-      const double generator = ns_per_value(n, solve_generator, produced);
+      const double fiber = ns_per_value(n, solve_fiber, expected);
+      const double coroutine = ns_per_value(n, solve_coroutine, produced);
       if (produced != expected)
 	{
-	  std::fprintf(stderr, "n = %d: the generator yields wrong values\n",
-		       n);
+	  std::fprintf(stderr, "n = %d: the values are different\n", n);
 	  return EXIT_FAILURE;
 	}
       std::printf("%5d %8llu %11.2f %11.2f %9.2f\n", n,
 		  static_cast<unsigned long long>(leaves(n)),
-		  recursion, generator, generator / recursion);
+		  fiber, coroutine, coroutine / fiber);
     }
 }
