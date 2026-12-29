@@ -130,6 +130,9 @@ struct insn_cache_hasher : ggc_cache_ptr_hash<rtx_def>
 
 static GTY((cache))
   hash_table<insn_cache_hasher> *prologue_insn_hash;
+/* The stack check of -fsplit-stack, which comes before the prologue.  */
+static GTY((cache))
+  hash_table<insn_cache_hasher> *split_prologue_insn_hash;
 static GTY((cache))
   hash_table<insn_cache_hasher> *epilogue_insn_hash;
 
@@ -209,6 +212,7 @@ void
 free_after_compilation (struct function *f)
 {
   prologue_insn_hash = NULL;
+  split_prologue_insn_hash = NULL;
   epilogue_insn_hash = NULL;
 
   free (crtl->emit.regno_pointer_align);
@@ -5855,7 +5859,11 @@ maybe_copy_prologue_epilogue_insn (rtx_insn *insn, rtx_insn *copy)
     {
       hash = prologue_insn_hash;
       if (!hash || !hash->find (insn))
-	return;
+	{
+	  hash = split_prologue_insn_hash;
+	  if (!hash || !hash->find (insn))
+	    return;
+	}
     }
 
   slot = hash->find_slot (copy, INSERT);
@@ -5888,7 +5896,8 @@ contains (const rtx_insn *insn, hash_table<insn_cache_hasher> *hash)
 bool
 prologue_contains (const rtx_insn *insn)
 {
-  return contains (insn, prologue_insn_hash);
+  return (contains (insn, prologue_insn_hash)
+	  || contains (insn, split_prologue_insn_hash));
 }
 
 bool
@@ -5900,11 +5909,7 @@ epilogue_contains (const rtx_insn *insn)
 bool
 prologue_epilogue_contains (const rtx_insn *insn)
 {
-  if (contains (insn, prologue_insn_hash))
-    return true;
-  if (contains (insn, epilogue_insn_hash))
-    return true;
-  return false;
+  return prologue_contains (insn) || epilogue_contains (insn);
 }
 
 void
@@ -5947,7 +5952,10 @@ make_split_prologue_seq (void)
   emit_insn (targetm.gen_split_stack_prologue ());
   rtx_insn *seq = end_sequence ();
 
-  record_insns (seq, NULL, &prologue_insn_hash);
+  /* The call of __morestack can be at the end of the function later.  Do not
+     let reposition_prologue_and_epilogue_notes move NOTE_INSN_PROLOGUE_END
+     there.  */
+  record_insns (seq, NULL, &split_prologue_insn_hash);
   set_insn_locations (seq, prologue_location);
 
   return seq;
