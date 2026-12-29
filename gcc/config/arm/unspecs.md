@@ -184,7 +184,6 @@
   VUNSPEC_ALIGN8        ; 8-byte alignment version of VUNSPEC_ALIGN
   VUNSPEC_EH_RETURN     ; Use to override the return address for exception
                         ; handling.
-  VUNSPEC_FIBER_JUMP    ; Represent a jump to another fiber.
   VUNSPEC_ATOMIC_CAS	; Represent an atomic compare swap.
   VUNSPEC_ATOMIC_XCHG	; Represent an atomic exchange.
   VUNSPEC_ATOMIC_OP	; Represent an atomic operation.
@@ -1218,4 +1217,10 @@
   DLSTP16
   DLSTP32
   DLSTP64
+])
+
+; Enumerators for fibers.  They are at the end so that the other numbers do not
+; change: arm_unspec_cost also compares volatile unspecs with UNSPEC_*.
+(define_c_enum "unspecv" [
+  VUNSPEC_FIBER_JUMP	; Represent a jump to another fiber.
 ])
