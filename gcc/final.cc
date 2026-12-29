@@ -4694,6 +4694,13 @@ collect_fn_hard_reg_usage (void)
   if (!targetm.call_fusage_contains_non_callee_clobbers)
     return;
 
+  /* With a split stack, the function can return through __morestack, which
+     changes all call-clobbered registers.  */
+  if (flag_split_stack
+      && !lookup_attribute ("no_split_stack",
+			    DECL_ATTRIBUTES (current_function_decl)))
+    return;
+
   /* Be conservative - mark fixed and global registers as used.  */
   function_used_regs = fixed_reg_set;
 
