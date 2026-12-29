@@ -23104,7 +23104,11 @@ arm_expand_prologue (void)
 	x = gen_rtx_REG (SImode, 3);
       else
 	{
-	  x = plus_constant (Pmode, hard_frame_pointer_rtx, 4);
+	  /* It is directly above the saved registers.  There need not be a
+	     frame pointer.  */
+	  x = plus_constant (Pmode, stack_pointer_rtx,
+			     saved_regs
+			     - arm_compute_static_chain_stack_bytes ());
 	  x = gen_frame_mem (SImode, x);
 	}
       emit_set_insn (ip_rtx, x);
