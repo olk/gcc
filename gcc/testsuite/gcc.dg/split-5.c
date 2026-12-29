@@ -130,10 +130,9 @@ main (int argc __attribute__ ((unused)), char **argv __attribute__ ((unused)))
   struct thread_context tc;
   int block;
 
-  if (getcontext (&c1) < 0)
+  /* Do not copy a context: it can contain a pointer into itself.  */
+  if (getcontext (&c1) < 0 || getcontext (&c2) < 0)
     abort ();
-
-  c2 = c1;
 
   c1.uc_stack.ss_sp = __splitstack_makecontext (8192, &s1[0], &size);
   if (c1.uc_stack.ss_sp == NULL)
