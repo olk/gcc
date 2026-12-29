@@ -69,8 +69,8 @@ extern __thread struct initial_sp __morestack_initial_sp;
 
 /* The stack guard, which __morestack_get_guard and __morestack_set_guard
    access.  This avoids the calls.  Some multilibs of a target may not
-   support split stacks, such as 32-bit PowerPC.  This macro is not defined
-   for them, and the files that include this header are empty.  */
+   support split stacks.  This macro is not defined for them, and the files
+   that include this header are empty.  */
 
 #if defined __x86_64__ && defined __LP64__
 #define STACK_GUARD_VALUE (*(void *__seg_fs *) 0x70)
@@ -81,6 +81,9 @@ extern __thread struct initial_sp __morestack_initial_sp;
 #elif defined __powerpc64__
 register char *thread_pointer __asm__ ("r13");
 #define STACK_GUARD_VALUE (*(void **) (thread_pointer - 0x7040))
+#elif defined __powerpc__
+register char *thread_pointer __asm__ ("r2");
+#define STACK_GUARD_VALUE (*(void **) (thread_pointer - 0x7020))
 #elif defined __s390x__
 #define STACK_GUARD_VALUE \
   (*(void **) ((char *) __builtin_thread_pointer () + 0x38))

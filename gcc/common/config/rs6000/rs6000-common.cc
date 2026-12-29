@@ -249,8 +249,8 @@ rs6000_handle_option (struct gcc_options *opts, struct gcc_options *opts_set,
 }
 
 /* -fsplit-stack uses a field in the TCB, available with glibc-2.19.
-   We also allow 2.18 because alignment padding guarantees that the
-   space is available there too.  */
+   For 64-bit code, we also allow 2.18 because alignment padding guarantees
+   that the space is available there too.  */
 
 static bool
 rs6000_supports_split_stack (bool report,
@@ -263,13 +263,13 @@ rs6000_supports_split_stack (bool report,
 #define TARGET_GLIBC_MINOR 0
 #endif
   /* Note: Can't test DEFAULT_ABI here, it isn't set until later.  */
-  if (TARGET_GLIBC_MAJOR * 1000 + TARGET_GLIBC_MINOR >= 2018
-      && TARGET_64BIT
+  if (TARGET_GLIBC_MAJOR * 1000 + TARGET_GLIBC_MINOR
+      >= (TARGET_64BIT ? 2018 : 2019)
       && TARGET_ELF)
     return true;
 
   if (report)
-    error ("%<-fsplit-stack%> currently only supported on PowerPC64 GNU/Linux with glibc-2.18 or later");
+    error ("%<-fsplit-stack%> currently only supported on PowerPC GNU/Linux with glibc-2.19 or later");
   return false;
 }
 

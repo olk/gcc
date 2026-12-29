@@ -968,6 +968,8 @@ __splitstack_find (void *segment_arg, void *sp, size_t *len,
 #elif defined (__i386__)
       nsp -= 6 * sizeof (void *);
 #elif defined __powerpc64__
+#elif defined __powerpc__
+      nsp -= 16 * sizeof (void *);
 #elif defined __s390x__
       nsp -= 2 * 160;
 #else
