@@ -1596,12 +1596,16 @@ typedef struct GTY(()) machine_function
   machine_mode thumb1_cc_mode;
   /* Set to 1 after arm_reorg has started.  */
   int after_arm_reorg;
-  /* The number of bytes used to store the static chain register on the
-     stack, above the stack frame.  */
+  /* The number of bytes used to store the static chain register, or the
+     address for split_stack_varargs, on the stack, above the stack frame.  */
   int static_chain_stack_bytes;
   /* Set to 1 when pointer authentication operation uses value of SP other
      than the incoming stack pointer value.  */
   int pacspval_needed;
+  /* With -fsplit-stack, set to 1 if the function uses va_start.  The arguments
+     on the stack can be on another stack segment.  The prologue gets their
+     address in IP and stores it below the anonymous arguments.  */
+  int split_stack_varargs;
 }
 machine_function;
 

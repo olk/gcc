@@ -13227,6 +13227,84 @@
    (set_attr "length" "28")]
 )
 
+;; -fsplit-stack support.
+
+(define_expand "split_stack_prologue"
+  [(const_int 0)]
+  ""
+{
+  arm_expand_split_stack_prologue ();
+  DONE;
+})
+
+;; If there are operand 0 bytes available on the stack, jump to operand 1.
+(define_expand "split_stack_space_check"
+  [(match_operand 0)
+   (match_operand 1)]
+  "TARGET_32BIT"
+{
+  arm_split_stack_space_check (operands[0], operands[1]);
+  DONE;
+})
+
+;; Set the flags so that GEU means that operand 1 bytes are available on the
+;; stack.  If operand 1 is zero, only compare the stack pointer with the limit.
+(define_insn "arm_split_stack_check"
+  [(set (reg:CC CC_REGNUM)
+	(unspec_volatile:CC [(reg:SI SP_REGNUM)
+			     (match_operand:SI 1 "arm_rhs_operand" "rI")]
+			    VUNSPEC_SPLIT_STACK_CHECK))
+   (clobber (match_operand:SI 0 "s_register_operand" "=&r"))]
+  "TARGET_32BIT"
+  {
+    return arm_output_split_stack_check (operands[0], operands[1], false);
+  }
+  [(set_attr "conds" "clob")
+   (set_attr "type" "multiple")
+   (set_attr "length" "18")]
+)
+
+;; The same for a function that has the static chain in IP, so that no register
+;; is free.
+(define_insn "arm_split_stack_check_nested"
+  [(set (reg:CC CC_REGNUM)
+	(unspec_volatile:CC [(reg:SI SP_REGNUM)
+			     (match_operand:SI 0 "arm_immediate_operand" "I")
+			     (reg:SI IP_REGNUM)]
+			    VUNSPEC_SPLIT_STACK_CHECK))]
+  "TARGET_32BIT"
+  {
+    return arm_output_split_stack_check (gen_rtx_REG (SImode, R3_REGNUM),
+					 operands[0], true);
+  }
+  [(set_attr "conds" "clob")
+   (set_attr "type" "multiple")
+   (set_attr "length" "24")]
+)
+
+;; Call __morestack, which continues the function behind this insn on a new
+;; stack segment.  The function then returns to __morestack.  Operand 1 is the
+;; size of the stack that the function needs, and operand 2 is the size of its
+;; arguments on the stack.  Bit 0 of operand 2 is set if VFP registers can have
+;; arguments or the result.
+(define_insn "arm_split_stack_call"
+  [(set (reg:SI LR_REGNUM)
+	(unspec_volatile:SI
+	  [(match_operand:SI 0 "" "X")
+	   (match_operand:SI 1 "arm_immediate_operand" "I")
+	   (match_operand:SI 2 "const_int_operand" "n")
+	   (reg:SI LR_REGNUM)]
+	  VUNSPEC_SPLIT_STACK_CALL))
+   (clobber (reg:CC CC_REGNUM))]
+  "TARGET_32BIT"
+  {
+    return arm_output_split_stack_call (operands);
+  }
+  [(set_attr "conds" "clob")
+   (set_attr "type" "multiple")
+   (set_attr "length" "32")]
+)
+
 ;; Vector bits common to Neon and MVE
 (include "vec-common.md")
 ;; Load the VFP co-processor patterns

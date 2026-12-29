@@ -179,6 +179,8 @@ extern const char *output_return_instruction (rtx, bool, bool, bool);
 extern const char *output_probe_stack_range (rtx, rtx);
 extern const char *arm_output_fiber_switch (void);
 extern const char *arm_output_fiber_jump (void);
+extern const char *arm_output_split_stack_check (rtx, rtx, bool);
+extern const char *arm_output_split_stack_call (rtx *);
 extern void arm_poke_function_name (FILE *, const char *);
 extern void arm_final_prescan_insn (rtx_insn *);
 extern int arm_debugger_arg_offset (int, rtx);
@@ -203,6 +205,8 @@ extern bool arm_coproc_builtin_available (enum unspecv);
 extern bool arm_coproc_ldc_stc_legitimate_address (rtx);
 extern rtx arm_stack_protect_tls_canary_mem (bool);
 extern bool arm_ldrd_legitimate_address (rtx);
+extern void arm_expand_split_stack_prologue (void);
+extern void arm_split_stack_space_check (rtx, rtx);
 
 
 #if defined TREE_CODE

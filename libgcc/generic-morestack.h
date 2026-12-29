@@ -93,6 +93,9 @@ register char *thread_pointer __asm__ ("r2");
 #elif defined __alpha__
 #define STACK_GUARD_VALUE \
   (*(void **) ((char *) __builtin_thread_pointer () + 8))
+#elif defined __arm__
+#define STACK_GUARD_VALUE \
+  (*(void **) ((char *) __builtin_thread_pointer () + 4))
 #elif defined __loongarch_lp64
 #define STACK_GUARD_VALUE \
   (*(void **) ((char *) __builtin_thread_pointer () - 8))

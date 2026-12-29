@@ -78,6 +78,7 @@
 #include "machmode.h"
 #include "arm-builtins.h"
 #include "minipool.h"
+#include "debug.h"
 
 /* This file should be included last.  */
 #include "target-def.h"
@@ -93,6 +94,7 @@ struct four_ints
 static bool arm_const_not_ok_for_debug_p (rtx);
 static int arm_needs_doubleword_align (machine_mode, const_tree);
 static int arm_compute_static_chain_stack_bytes (void);
+static bool arm_split_stack_p (void);
 static arm_stack_offsets *arm_get_frame_offsets (void);
 static void arm_compute_frame_layout (void);
 static void arm_add_gc_roots (void);
@@ -2943,6 +2945,28 @@ static void
 arm_expand_builtin_va_start (tree valist, rtx nextarg)
 {
   valist = arm_extract_valist_ptr (valist);
+
+  /* With -fsplit-stack, the arguments on the stack can be on another segment.
+     __morestack stores the ones in registers directly below them.  The
+     prologue stores the address of the arguments on the stack.  */
+  if (arm_split_stack_p ())
+    {
+      if (cfun->static_chain_decl)
+	sorry ("%qs for nested functions that use %qs", "-fsplit-stack",
+	       "va_start");
+      else
+	{
+	  cfun->machine->split_stack_varargs = 1;
+	  rtx addr = plus_constant (Pmode, virtual_incoming_args_rtx,
+				    -UNITS_PER_WORD);
+	  rtx args = force_reg (Pmode, gen_frame_mem (Pmode, addr));
+	  HOST_WIDE_INT offset = (INTVAL (crtl->args.arg_offset_rtx)
+				  - crtl->args.pretend_args_size);
+	  nextarg = force_operand (plus_constant (Pmode, args, offset),
+				   NULL_RTX);
+	}
+    }
+
   std_expand_builtin_va_start (valist, nextarg);
 }
 
@@ -2985,6 +3009,15 @@ arm_option_check_internal (struct gcc_options *opts)
 
   if (TARGET_HARD_TP && TARGET_THUMB1_P (flags))
     error ("cannot use %<-mtp=cp15%> with 16-bit Thumb");
+
+  /* The stack check cannot call a function to get the thread pointer.  */
+  if (flag_split_stack
+      && (TARGET_THUMB1_P (flags) || target_thread_pointer != TP_TPIDRURO))
+    {
+      error ("%<-fsplit-stack%> needs 32-bit instructions and the thread "
+	     "pointer in a register");
+      flag_split_stack = 0;
+    }
 
   if (TARGET_THUMB_P (flags) && TARGET_VXWORKS_RTP && flag_pic)
     {
@@ -20397,9 +20430,10 @@ arm_r3_live_at_start_p (void)
   return REGNO_REG_SET_P (df_get_live_out (ENTRY_BLOCK_PTR_FOR_FN (cfun)), 3);
 }
 
-/* Compute the number of bytes used to store the static chain register on the
-   stack, above the stack frame.  We need to know this accurately to get the
-   alignment of the rest of the stack frame correct.  */
+/* Compute the number of bytes used to store the static chain register, or the
+   address for split_stack_varargs, on the stack, above the stack frame.  We
+   need to know this accurately to get the alignment of the rest of the stack
+   frame correct.  */
 
 static int
 arm_compute_static_chain_stack_bytes (void)
@@ -20408,6 +20442,10 @@ arm_compute_static_chain_stack_bytes (void)
      re-compute.  */
   if (cfun->machine->static_chain_stack_bytes != -1)
     return cfun->machine->static_chain_stack_bytes;
+
+  /* This is never a nested function.  */
+  if (cfun->machine->split_stack_varargs)
+    return 4;
 
   /* See the defining assertion in arm_expand_prologue.  */
   if (IS_NESTED (arm_current_func_type ())
@@ -22907,6 +22945,31 @@ arm_expand_prologue (void)
 	}
     }
 
+  /* IP has the address of the arguments on the stack.  Store it below the
+     anonymous arguments, before anything else uses IP.  */
+  if (cfun->machine->split_stack_varargs)
+    {
+      if (args_to_push)
+	{
+	  unsigned long mask = (0xf0 >> (args_to_push / 4)) & 0xf;
+	  insn = emit_multi_reg_push (mask, mask);
+	  RTX_FRAME_RELATED_P (insn) = 1;
+	}
+
+      rtx addr = gen_rtx_PRE_DEC (Pmode, stack_pointer_rtx);
+      insn = emit_set_insn (gen_frame_mem (SImode, addr), ip_rtx);
+
+      /* Just tell the dwarf backend that we adjusted SP.  */
+      rtx dwarf = gen_rtx_SET (stack_pointer_rtx,
+			       plus_constant (Pmode, stack_pointer_rtx, -4));
+      RTX_FRAME_RELATED_P (insn) = 1;
+      add_reg_note (insn, REG_FRAME_RELATED_EXPR, dwarf);
+
+      saved_regs += 4;
+      fp_offset = args_to_push + 4;
+      args_to_push = 0;
+    }
+
   if (arm_current_function_pac_enabled_p ())
     {
       /* If IP was clobbered we only emit a PAC instruction as the BTI
@@ -23173,6 +23236,202 @@ arm_expand_prologue (void)
     cfun->machine->lr_save_eliminated = 1;
 }
 
+/* -fsplit-stack support.  */
+
+/* A SYMBOL_REF for __morestack.  */
+static GTY(()) rtx morestack_ref;
+
+/* Functions with a frame of at most this size compare the stack pointer with
+   the limit without subtracting the size first.  BACKOFF in
+   libgcc/config/arm/morestack.S includes this space.  */
+#define SPLIT_STACK_AVAILABLE 256
+
+/* Return true if the current function checks the stack.  */
+
+static bool
+arm_split_stack_p (void)
+{
+  if (!flag_split_stack
+      || lookup_attribute ("no_split_stack", DECL_ATTRIBUTES (cfun->decl)))
+    return false;
+
+  unsigned long func_type = arm_current_func_type ();
+  return !IS_INTERRUPT (func_type) && !IS_NAKED (func_type);
+}
+
+/* Output DIRECTIVES, which describe what the previous instruction has done to
+   the stack.  This is for debuggers and only necessary in the middle of an
+   insn.  */
+
+static void
+arm_split_stack_cfi (const char *directives)
+{
+  if (dwarf2out_do_cfi_asm ())
+    fputs (directives, asm_out_file);
+}
+
+/* Output a comparison of the available stack with SIZE, or if SIZE is zero, of
+   the stack pointer with the stack limit.  It sets only the carry flag to a
+   defined value.  SCRATCH is a register for the limit.  If SAVE_P, preserve
+   it.  */
+
+const char *
+arm_output_split_stack_check (rtx scratch, rtx size, bool save_p)
+{
+#ifdef TARGET_THREAD_SPLIT_STACK_OFFSET
+  rtx xops[] = { scratch, size, GEN_INT (TARGET_THREAD_SPLIT_STACK_OFFSET),
+		 NULL_RTX };
+
+  if (save_p)
+    {
+      output_asm_insn ("push\t{%0}", xops);
+      arm_split_stack_cfi ("\t.cfi_adjust_cfa_offset 4\n");
+    }
+  output_asm_insn ("mrc\tp15, 0, %0, c13, c0, 3", xops);
+  output_asm_insn ("ldr\t%0, [%0, %2]", xops);
+  if (size == const0_rtx)
+    output_asm_insn ("cmp\t%|sp, %0", xops);
+  else
+    {
+      /* A comparison of SP - SIZE with the limit would be wrong if the
+	 subtraction wraps around.  SP can be below the limit, too.  */
+      output_asm_insn ("subs\t%0, %|sp, %0", xops);
+      if (TARGET_ARM)
+	output_asm_insn ("cmphs\t%0, %1", xops);
+      else
+	{
+	  rtx_code_label *label = gen_label_rtx ();
+	  xops[3] = label;
+	  output_asm_insn ("blo\t%l3", xops);
+	  output_asm_insn ("cmp\t%0, %1", xops);
+	  targetm.asm_out.internal_label (asm_out_file, "L",
+					  CODE_LABEL_NUMBER (label));
+	}
+    }
+  if (save_p)
+    {
+      output_asm_insn ("pop\t{%0}", xops);
+      arm_split_stack_cfi ("\t.cfi_adjust_cfa_offset -4\n");
+    }
+  return "";
+#else
+  (void) scratch;
+  (void) size;
+  (void) save_p;
+  gcc_unreachable ();
+#endif
+}
+
+/* Output the insn arm_split_stack_call.  __morestack knows the layout of the
+   registers on the stack.  The argument registers must be directly below the
+   arguments on the stack.  IP is there because the linker can let the call go
+   through a veneer that changes it.  */
+
+const char *
+arm_output_split_stack_call (rtx *operands)
+{
+  rtx xops[] = { gen_rtx_REG (SImode, R4_REGNUM + 1), NULL_RTX };
+
+  output_asm_insn ("push\t{%|r0, %|r1, %|r2, %|r3}", operands);
+  arm_split_stack_cfi ("\t.cfi_adjust_cfa_offset 16\n");
+  output_asm_insn ("push\t{%|r4, %|r5, %|ip, %|lr}", operands);
+  arm_split_stack_cfi ("\t.cfi_adjust_cfa_offset 16\n"
+		       "\t.cfi_rel_offset 4, 0\n"
+		       "\t.cfi_rel_offset 5, 4\n");
+  output_asm_insn ("mov\t%|r4, %1", operands);
+  output_multi_immediate (xops, "mov\t%0, %1", "orr\t%0, %0, %1", 1,
+			  INTVAL (operands[2]));
+  output_asm_insn ("bl\t%c0", operands);
+  arm_split_stack_cfi ("\t.cfi_adjust_cfa_offset -32\n"
+		       "\t.cfi_restore 4\n"
+		       "\t.cfi_restore 5\n");
+  return "";
+}
+
+/* Emit the stack check of a function with -fsplit-stack.  It goes before the
+   normal prologue.  If there is not enough stack, __morestack continues the
+   function on a new segment, to which it copies the arguments.  */
+
+void
+arm_expand_split_stack_prologue (void)
+{
+  unsigned long func_type = arm_current_func_type ();
+  /* This can be larger than INT_MAX.  */
+  unsigned int frame_size = arm_get_frame_offsets ()->outgoing_args;
+
+  gcc_assert (flag_split_stack && reload_completed);
+
+  if (!arm_split_stack_p () || frame_size == 0)
+    return;
+
+  if (IS_CMSE_ENTRY (func_type))
+    {
+      sorry ("%qs for functions with the %qs attribute", "-fsplit-stack",
+	     "cmse_nonsecure_entry");
+      return;
+    }
+
+  if (morestack_ref == NULL_RTX)
+    {
+      morestack_ref = gen_rtx_SYMBOL_REF (Pmode, "__morestack");
+      SYMBOL_REF_FLAGS (morestack_ref) |= (SYMBOL_FLAG_LOCAL
+					   | SYMBOL_FLAG_FUNCTION);
+    }
+
+  /* Ask for a little more if the size is not valid in an instruction.  */
+  unsigned HOST_WIDE_INT requested = frame_size;
+  while (!const_ok_for_arm (requested))
+    requested += least_bit_hwi (requested);
+  rtx size = gen_int_mode (requested, SImode);
+
+  /* IP is the only register that has no value here, except for the static
+     chain.  */
+  rtx ip_rtx = gen_rtx_REG (SImode, IP_REGNUM);
+  rtx needed = frame_size <= SPLIT_STACK_AVAILABLE ? const0_rtx : size;
+  if (IS_NESTED (func_type))
+    emit_insn (gen_arm_split_stack_check_nested (needed));
+  else
+    emit_insn (gen_arm_split_stack_check (ip_rtx, needed));
+
+  /* va_start needs the address of the arguments on the stack.  The variadic
+     ones are not copied to a new segment.  */
+  if (cfun->machine->split_stack_varargs)
+    emit_move_insn (ip_rtx, stack_pointer_rtx);
+
+  rtx_code_label *enough = gen_label_rtx ();
+  rtx cc_reg = gen_rtx_REG (CCmode, CC_REGNUM);
+  rtx x = gen_rtx_GEU (VOIDmode, cc_reg, const0_rtx);
+  rtx_insn *insn = emit_jump_insn (gen_arm_cond_branch (enough, x, cc_reg));
+  JUMP_LABEL (insn) = enough;
+  LABEL_NUSES (enough)++;
+  add_reg_br_prob_note (insn, profile_probability::very_likely ());
+
+  /* The prologue pushes the pretended arguments.  */
+  HOST_WIDE_INT args_size = crtl->args.size;
+  args_size = MAX (args_size - crtl->args.pretend_args_size, 0);
+  if (crtl->args.info.pcs_variant != ARM_PCS_AAPCS)
+    args_size |= 1;
+  emit_insn (gen_arm_split_stack_call (morestack_ref, size,
+				       GEN_INT (args_size)));
+
+  emit_label (enough);
+}
+
+/* Emit the stack check of a dynamic allocation with -fsplit-stack.  Jump to
+   LABEL if there are SIZE bytes available on the stack.  */
+
+void
+arm_split_stack_space_check (rtx size, rtx label)
+{
+  if (!arm_rhs_operand (size, SImode))
+    size = force_reg (SImode, size);
+  emit_insn (gen_arm_split_stack_check (gen_reg_rtx (SImode), size));
+
+  rtx cc_reg = gen_rtx_REG (CCmode, CC_REGNUM);
+  rtx x = gen_rtx_GEU (VOIDmode, cc_reg, const0_rtx);
+  emit_jump_insn (gen_arm_cond_branch (label, x, cc_reg));
+}
+
 /* Print condition code to STREAM.  Helper function for arm_print_operand.  */
 static void
 arm_print_condition (FILE *stream)
@@ -27172,6 +27431,7 @@ arm_expand_epilogue (bool really_return)
           && !IS_STACKALIGN (func_type)
           && really_return
           && crtl->args.pretend_args_size == 0
+	  && arm_compute_static_chain_stack_bytes () == 0
           && saved_regs_mask & (1 << LR_REGNUM)
           && !crtl->calls_eh_return
 	  && !arm_current_function_pac_enabled_p ())
@@ -27909,6 +28169,9 @@ arm_file_end (void)
   if (NEED_INDICATE_EXEC_STACK)
     /* Add .note.GNU-stack.  */
     file_end_indicate_exec_stack ();
+
+  if (flag_split_stack)
+    file_end_indicate_split_stack ();
 
   if (! thumb_call_reg_needed)
     return;

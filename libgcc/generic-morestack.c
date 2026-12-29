@@ -974,6 +974,8 @@ __splitstack_find (void *segment_arg, void *sp, size_t *len,
       nsp -= 2 * 160;
 #elif defined __aarch64__
       nsp -= 528;
+#elif defined __arm__
+      nsp -= 112;
 #elif defined __mips__ && defined _ABI64 && _MIPS_SIM == _ABI64
       nsp -= 240;
 #elif defined __mips__

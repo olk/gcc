@@ -1219,8 +1219,12 @@
   DLSTP64
 ])
 
-; Enumerators for fibers.  They are at the end so that the other numbers do not
-; change: arm_unspec_cost also compares volatile unspecs with UNSPEC_*.
+; Enumerators for fibers and -fsplit-stack.  They are at the end so that the
+; other numbers do not change: arm_unspec_cost also compares volatile unspecs
+; with UNSPEC_*.
 (define_c_enum "unspecv" [
   VUNSPEC_FIBER_JUMP	; Represent a jump to another fiber.
+  VUNSPEC_SPLIT_STACK_CHECK ; Represent a comparison of the available stack with
+			; the needed one.
+  VUNSPEC_SPLIT_STACK_CALL ; Represent a call of __morestack.
 ])

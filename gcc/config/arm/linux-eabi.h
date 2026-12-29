@@ -138,3 +138,7 @@
 #define CLEAR_INSN_CACHE(BEG, END) not_used
 
 #define ARM_TARGET2_DWARF_FORMAT (DW_EH_PE_pcrel | DW_EH_PE_indirect)
+
+/* The offset of the stack limit for -fsplit-stack from the thread pointer.
+   This is tcbhead_t.private of glibc, which glibc does not use.  */
+#define TARGET_THREAD_SPLIT_STACK_OFFSET 4

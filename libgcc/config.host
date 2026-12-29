@@ -546,6 +546,11 @@ arm*-*-linux* | arm*-*-uclinuxfdpiceabi)
 	tm_file="$tm_file arm/bpabi-lib.h"
 	unwind_header=config/arm/unwind-arm.h
 	tmake_file="$tmake_file t-softfp-sfdf t-softfp-excl arm/t-softfp t-softfp"
+	case ${host} in
+	arm*-*-linux*)
+		tmake_file="${tmake_file} t-stack arm/t-stack-arm"
+		;;
+	esac
 	extra_parts="$extra_parts crtfastmath.o"
 	;;
 arm*-*-uclinux*)		# ARM ucLinux

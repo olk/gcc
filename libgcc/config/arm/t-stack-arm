@@ -1,0 +1,2 @@
+# Makefile fragment to support -fsplit-stack for 32-bit Arm.
+LIB2ADD_ST += $(srcdir)/config/arm/morestack.S

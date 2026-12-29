@@ -1097,6 +1097,31 @@ arm_asm_auto_mfpu (int argc, const char **argv)
 #undef TARGET_EXCEPT_UNWIND_INFO
 #define TARGET_EXCEPT_UNWIND_INFO  arm_except_unwind_info
 
+/* -fsplit-stack uses a field in the TCB that glibc does not use.  Whether the
+   thread pointer is in a register depends on the architecture, which
+   arm_option_check_internal knows.  */
+
+static bool
+arm_supports_split_stack (bool report,
+			  struct gcc_options *opts ATTRIBUTE_UNUSED)
+{
+#ifdef TARGET_THREAD_SPLIT_STACK_OFFSET
+  if (OPTION_GLIBC_P (opts)
+      && !TARGET_FDPIC_P (opts->x_target_flags)
+      && opts->x_arm_abi != ARM_ABI_APCS
+      && opts->x_arm_abi != ARM_ABI_ATPCS)
+    return true;
+#endif
+
+  if (report)
+    error ("%<-fsplit-stack%> currently only supported on GNU/Linux with "
+	   "the AAPCS");
+  return false;
+}
+
+#undef TARGET_SUPPORTS_SPLIT_STACK
+#define TARGET_SUPPORTS_SPLIT_STACK arm_supports_split_stack
+
 struct gcc_targetm_common targetm_common = TARGETM_COMMON_INITIALIZER;
 
 /* Returns a canonical representation of the -march option from the current
