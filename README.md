@@ -88,31 +88,45 @@ only defines if the target supports fibers.
 
 ## Performance:
 
-The benchmark fibonacci.cc computes fib(n) recursively on a fiber that
-serves as a generator: for each leaf of the recursion, the fiber
-switches to its caller with the value, and the caller switches back.
-The table compares this with a plain recursion that passes each value
-to a callback function:
+The benchmark fibonacci.cc compares `fiber_context` with C++20 coroutines.
+In both cases, a generator computes fib(n) recursively and passes the value
+of each leaf of the recursion to its caller:
 
-|  n |  values | recursion [ns/value] | generator [ns/value] | relative |
-|---:|--------:|---------------------:|---------------------:|---------:|
-|  2 |       2 |                 3.85 |                17.36 |     4.51 |
-|  3 |       3 |                 3.35 |                14.88 |     4.44 |
-|  4 |       5 |                 3.77 |                12.70 |     3.37 |
-|  5 |       8 |                 3.14 |                11.45 |     3.65 |
-| 10 |      89 |                 3.10 |                 9.65 |     3.11 |
-| 15 |     987 |                 3.20 |                 9.56 |     2.99 |
-| 20 |   10946 |                 3.18 |                 9.61 |     3.02 |
-| 25 |  121393 |                 3.38 |                 9.59 |     2.84 |
-| 30 | 1346269 |                 3.23 |                 9.57 |     2.96 |
+- With `fiber_context`, the whole recursion runs on one fiber.  For each
+  value, the fiber switches to its caller, and the caller switches back.
 
-From n = 8 on, a value takes about 10 ns, including both switches.
+- A coroutine can suspend itself, but not the functions that have called
+  it.  Each call of the recursion is therefore a coroutine of its own.  The
+  caller resumes the innermost one directly, like `std::generator` in C++23
+  with `elements_of`, so that a value does not pass through the others.
+
+The last column shows the time of the coroutines relative to the fiber:
+
+|  n |  values | fiber_context [ns/value] | coroutines [ns/value] | relative |
+|---:|--------:|-------------------------:|----------------------:|---------:|
+|  2 |       2 |                    18.59 |                 38.04 |     2.05 |
+|  3 |       3 |                    16.13 |                 41.66 |     2.58 |
+|  4 |       5 |                    13.20 |                 46.11 |     3.49 |
+|  5 |       8 |                    12.14 |                 48.53 |     4.00 |
+| 10 |      89 |                    10.10 |                 55.35 |     5.48 |
+| 15 |     987 |                     9.79 |                 55.31 |     5.65 |
+| 20 |   10946 |                     9.93 |                 54.17 |     5.46 |
+| 25 |  121393 |                    10.18 |                 54.05 |     5.31 |
+| 30 | 1346269 |                    10.06 |                 53.55 |     5.32 |
+
+From n = 8 on, a value takes about 10 ns with a fiber, including both
+switches, and about 54 ns with coroutines.  The coroutines need more time,
+because each call of the recursion has to create one.
+
 For a small n, a fiber yields only a few values, so creating the fiber
 makes up more of the time.  All fibers use one stack that the program
-provides, so the times do not include the allocation of a stack.
+provides.  If the library allocates the stack, creating a fiber takes
+about 6 microseconds longer, and the coroutines are faster up to n = 10.
+They are also faster for a generator without recursion, which only needs
+one coroutine.
 
 The program ran on one core of an Intel Xeon E5-2620 v4 (x86-64, up to
-3.0 GHz) under Linux 7.2.9, compiled with -O2 by the g++ from this
+3.0 GHz) under Linux 7.3.9, compiled with -O2 by the g++ from this
 repository (GCC 17.0.0).  Each time is the shortest of 40 runs with
 about 4 million values each.  The source is in the directory
 libstdc++-v3/testsuite/performance/experimental/fiber_context, and the
