@@ -4,6 +4,7 @@
    recognizes such a function if an ENDBR instruction follows the call.  */
 /* { dg-do run } */
 /* { dg-require-effective-target split_stack } */
+/* { dg-require-effective-target cet } */
 /* { dg-options "-O2 -fsplit-stack -fcf-protection=branch -Wl,--wrap=__morestack" } */
 /* { dg-skip-if "rejects functions with ENDBR" { *-*-* } { "-fuse-ld=gold" } { "" } } */
 
