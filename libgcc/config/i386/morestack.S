@@ -453,6 +453,12 @@ __morestack:
 
 	movl	%ebp,%esp		# Restore stack pointer.
 
+	.cfi_remember_state
+
+	# We never changed %ebx, so we don't have to actually restore it.
+	# The next instruction overwrites the saved value.
+	.cfi_restore %ebx
+
 	# As before, we now have %esp % 16 == 12.
 
 	pushl	%eax			# Push return value on old stack.
@@ -464,11 +470,6 @@ __morestack:
 	addl	$4,%esp
 	popl	%edx			# Restore return value.
 	popl	%eax
-
-	.cfi_remember_state
-
-	# We never changed %ebx, so we don't have to actually restore it.
-	.cfi_restore %ebx
 
 	popl	%ebp
 	.cfi_restore %ebp
