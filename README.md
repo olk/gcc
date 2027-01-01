@@ -136,7 +136,7 @@ program prints all n from 2 to 30.
 
 These bugs are in released versions of GCC and in trunk (r17-6836 or
 later).  They are described here, because the creation of accounts for
-GCC's Bugzilla is restricted.  The first twenty-three are in the compiler.
+GCC's Bugzilla is restricted.  The first twenty-four are in the compiler.
 The other twelve are in the part of libgcc that supports -fsplit-stack.
 
 The test programs for other CPUs than x86 ran in the emulator QEMU.
@@ -1376,6 +1376,64 @@ Their commands use the cross compilers of Debian and Ubuntu.
 
   </details>
 
+- Crash of static programs with ifunc resolvers, fixed by commit [4cc0f541004]
+
+  With -fsplit-stack and -static, a program can crash before it calls main.
+  This happens if it contains an ifunc resolver, which is a function that
+  chooses the code of another function when the program starts.  The
+  attribute `ifunc` names such a resolver, and for the attribute
+  `target_clones`, GCC creates one.
+
+  A resolver checks the stack like any other function.  The limit of the
+  stack is in glibc's data for each thread, and the thread pointer contains
+  the address of this data.  But in a static program, glibc calls the
+  resolvers before it sets the thread pointer, so the check reads from an
+  invalid address.  The fix removes the check from the resolvers.  If they
+  call other functions of the program, these still need the attribute
+  `no_split_stack`.
+
+  All tested versions have this bug with glibc 2.23 to 2.43 (GCC 9.5 to 16.2
+  and trunk; x86 and S/390).  With glibc 2.44, the test passes, because this
+  version sets the thread pointer first.  On 64-bit PowerPC, the test fails
+  with glibc 2.23, but not with glibc 2.27 or later.  The attribute
+  `no_split_stack` avoids the crash, but not for the resolvers that GCC
+  creates.
+
+  <details>
+  <summary>Test program</summary>
+
+  ```c
+  /* ifunc.c */
+  static int
+  f1 (void)
+  {
+    return 0;
+  }
+
+  /* The resolver of f, which needs a few bytes of stack.  */
+  static int (*resolver (void)) (void)
+  {
+    volatile int i = 0;
+    return f1;
+  }
+
+  int f (void) __attribute__((ifunc ("resolver")));
+
+  int
+  main (void)
+  {
+    return f ();
+  }
+  ```
+
+  ```
+  $ gcc -fsplit-stack -static ifunc.c
+  $ ./a.out
+  Segmentation fault (core dumped)
+  ```
+
+  </details>
+
 - Crash on i386, fixed by commit [1d7f3f8b5d9]
 
   A 32-bit program can crash if a function in a shared library needs
@@ -2163,6 +2221,7 @@ Their commands use the cross compilers of Debian and Ubuntu.
 [0df912e316b]: https://github.com/olk/gcc/commit/0df912e316bb219c9ce9d784960468644f9c43d8
 [d05781a7c44]: https://github.com/olk/gcc/commit/d05781a7c44046a319425d3110cb7f71e68a07a4
 [b9c71dfe4fd]: https://github.com/olk/gcc/commit/b9c71dfe4fd77deb9c48a5fc60b7b1bcffc9639d
+[4cc0f541004]: https://github.com/olk/gcc/commit/4cc0f5410047899ad94f7f22c049995078a8d403
 [glibc bug 32996]: https://sourceware.org/bugzilla/show_bug.cgi?id=32996
 
 ----------------------------------------------------------------------
