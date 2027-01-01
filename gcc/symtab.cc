@@ -1930,6 +1930,29 @@ symtab_node::set_implicit_section (symtab_node *n,
   return false;
 }
 
+/* NODE is the resolver of an ifunc symbol.  A static program can call it
+   before the thread pointer is set, so it must not read the stack limit of
+   -fsplit-stack.  Use attributes for this, so that the IPA passes do not merge
+   the resolver with another function, and so that both parts have them if a
+   pass splits it.  */
+
+static void
+mark_ifunc_resolver (symtab_node *node)
+{
+  tree &attrs = DECL_ATTRIBUTES (node->decl);
+
+  /* With LTO, only the link step knows whether the stack is split.  */
+  if (!flag_split_stack && !flag_generate_lto)
+    return;
+
+  /* Do not check the stack in the prologue.  */
+  if (!lookup_attribute ("no_split_stack", attrs))
+    attrs = tree_cons (get_identifier ("no_split_stack"), NULL_TREE, attrs);
+  /* Do not check it in allocate_dynamic_stack_space either.  */
+  if (!lookup_attribute ("ifunc resolver", attrs))
+    attrs = tree_cons (get_identifier ("ifunc resolver"), NULL_TREE, attrs);
+}
+
 /* Add reference recording that symtab node is alias of TARGET.
    The function can fail in the case of aliasing cycles; in this case
    it returns false.  */
@@ -1995,6 +2018,15 @@ symtab_node::resolve_alias (symtab_node *target, bool transparent)
   /* If alias has address taken, so does the target.  */
   if (address_taken)
     target->ultimate_alias_target ()->address_taken = true;
+
+  /* If alias or one of its own aliases is an ifunc symbol, the target is the
+     resolver.  */
+  bool is_ifunc_resolver = false;
+  if (cgraph_node *cnode = dyn_cast <cgraph_node *> (this))
+    cnode->call_for_symbol_and_aliases (check_ifunc_resolver,
+					&is_ifunc_resolver, true);
+  if (is_ifunc_resolver)
+    mark_ifunc_resolver (target->ultimate_alias_target ());
 
   /* All non-transparent aliases of THIS are now in fact aliases of TARGET.
      If alias is transparent, also all transparent aliases of THIS are now

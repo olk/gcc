@@ -3330,6 +3330,10 @@ void *memcpy (void *, const void *, size_t)
      __attribute__ ((ifunc ("resolve_memcpy")));
 @end smallexample
 
+With @option{-fsplit-stack}, the resolver function always has the attribute
+@code{no_split_stack}, because a static program can call it before the thread
+pointer is set, and the functions that it calls need this attribute as well.
+
 In C++, the @code{ifunc} attribute takes a string that is the mangled name
 of the resolver function.  A C++ resolver for a non-static member function
 of class @code{C} should be declared to return a pointer to a non-member

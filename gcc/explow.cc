@@ -40,6 +40,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "explow.h"
 #include "expr.h"
 #include "stringpool.h"
+#include "attribs.h"
 #include "common/common-target.h"
 #include "output.h"
 
@@ -1561,8 +1562,11 @@ allocate_dynamic_stack_space (rtx size, unsigned size_align,
      function to allocate memory in some other way.  This memory will
      be released when we release the current stack segment.  The
      effect is that stack allocation becomes less efficient, but at
-     least it doesn't cause a stack overflow.  */
-  if (flag_split_stack)
+     least it doesn't cause a stack overflow.  The resolver of an
+     ifunc symbol cannot do this, see mark_ifunc_resolver.  */
+  if (flag_split_stack
+      && !lookup_attribute ("ifunc resolver",
+			    DECL_ATTRIBUTES (current_function_decl)))
     {
       rtx_code_label *available_label;
       rtx ask, space, func;

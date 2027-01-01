@@ -605,7 +605,8 @@ proc check_effective_target_pe { } {
     }
 }
 
-# Returns 1 if the target toolchain supports ifunc, 0 otherwise.
+# Returns 1 if the target toolchain supports ifunc, 0 otherwise.  Do not use LTO
+# for this, because GCC only reports the error when it writes assembly code.
 
 proc check_ifunc_available { } {
     return [check_no_compiler_messages ifunc_available object {
@@ -619,7 +620,7 @@ proc check_ifunc_available { } {
 	#ifdef __cplusplus
 	}
 	#endif
-    }]
+    } "-fno-lto"]
 }
 
 # Returns true if --gc-sections is supported on the target.
